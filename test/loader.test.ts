@@ -25,7 +25,7 @@ import type { XingyuanStore } from '../src/domain.js'
 const pkgRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
 
 /** 组合内由本测试创建的行（收尾倒序拆除）。 */
-const ENTRIES = ['xingyuan-side', 'xingyuan', 'tools', 'user-questions', 'system-prompt', 'storage-domain', 'xingyuan-sqlite', 'storage'] as const
+const ENTRIES = ['xingyuan-side', 'xingyuan', 'tool-registry-native', 'tools', 'user-questions', 'system-prompt', 'session-projection', 'session-data-persisted', 'storage-domain', 'xingyuan-sqlite', 'storage'] as const
 
 /**
  * 轮询等待服务出现。激活链（preset 发布 → 开领域 → provide）在 apply 返回后的
@@ -52,9 +52,9 @@ describe('loader 级组合启动', () => {
     await loader.create(entry as Parameters<Loader['create']>[0])
   }
 
-  /** 模型可见工具名集合（registry 公开面 schemas()）。 */
+  /** 模型可见工具名集合（0.3.0 工具注册表公开读取面 getAll()）。 */
   function visibleTools(): string[] {
-    return ctx.tools.schemas().map((schema) => schema.name)
+    return ctx.tools.getAll().map((tool) => tool.name)
   }
 
   beforeAll(async () => {
@@ -97,9 +97,14 @@ describe('loader 级组合启动', () => {
     // 测试组合无闭包）；相对路径按 ctx.baseUrl 解析，装载同一份构建产物。
     await mount({ id: 'xingyuan-sqlite', name: './lib/sqlite.js', config: { path: ':memory:' } })
     await mount({ id: 'storage-domain', name: '@deepseek-ai/dsh-storage-domain', config: { backend: 'sqlite', routes: { xingyuan: 'sqlite' } } })
+    // 0.3.0 起 system-prompt / tools 是服务类插件：systemPrompt 依赖 sessionProjections，
+    // 而 sessionProjections 又依赖 sessionData，先按官方组合顺序挂载这两个 provider
+    await mount({ id: 'session-data-persisted', name: '@deepseek-ai/dsh-session-data-persisted' })
+    await mount({ id: 'session-projection', name: '@deepseek-ai/dsh-session-projection' })
     await mount({ id: 'system-prompt', name: '@deepseek-ai/dsh-system-prompt' })
     await mount({ id: 'user-questions', name: '@deepseek-ai/dsh-user-questions' })
     await mount({ id: 'tools', name: '@deepseek-ai/dsh-tools' })
+    await mount({ id: 'tool-registry-native', name: '@deepseek-ai/dsh-tool-registry-native' })
     await mount({ id: 'xingyuan', name: './lib/index.js' })
     await mount({ id: 'xingyuan-side', name: './lib/preset/side.js' })
   })
@@ -151,10 +156,14 @@ describe('loader 级组合启动', () => {
     expect(names).not.toContain('check_in_task')
 
     await loader.remove('xingyuan')
-    expect(ctx.xingyuan).toBeUndefined()
+    // 0.3.0 的 Cordis 服务访问器在没有注入上下文时属性读取会抛错，
+    // 用 get() 读取可选服务才能区分「已注销」与「不可访问」。
+    expect(ctx.get('xingyuan')).toBeUndefined()
 
     await loader.remove('xingyuan-sqlite')
-    expect(() => ctx.storage.backend.get('sqlite')).toThrow()
+    // 0.3.0 的 Loader.remove() 同步触发 fiber.dispose()，异步 effect 清理晚于返回值
+    await untilDefined(() => (ctx.storage.backend.names().includes('sqlite') ? undefined : true), 'sqlite 后端注销')
+    expect(ctx.storage.backend.names()).not.toContain('sqlite')
   })
 
   it('重挂载（HMR/升级路径）：拔除后整行可重建，路由 disposer 已注销不再抛重复注册', async () => {

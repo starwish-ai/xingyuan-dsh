@@ -64,6 +64,23 @@ class SqliteKvUnit implements KvUnit {
     this.onDirty()
   }
 
+  async deleteRecords(table: string, keys: readonly string[]): Promise<void> {
+    this.assertTable(table)
+    if (keys.length === 0) return
+    const statement = this.db.prepare(`DELETE FROM "${this.physical(table)}" WHERE key = ?`)
+    let changed = 0
+    // 行存储批删：一次事务落盘，避免逐键提交留下半删状态
+    this.db.exec('BEGIN')
+    try {
+      for (const key of keys) changed += Number(statement.run(key).changes)
+      this.db.exec('COMMIT')
+    } catch (error) {
+      this.db.exec('ROLLBACK')
+      throw error
+    }
+    if (changed > 0) this.onDirty()
+  }
+
   async setGlobal(value: unknown): Promise<void> {
     if (!this.descriptor.hasGlobal) throw new StorageError('malformed-medium', `unit '${this.descriptor.name}' declared no global slot`)
     this.db.prepare('INSERT INTO xingyuan_meta (unit, version, global) VALUES (?, ?, ?) ON CONFLICT(unit) DO UPDATE SET global = excluded.global')

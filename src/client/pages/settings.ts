@@ -106,11 +106,13 @@ export function SettingsSection(props: { form: ConfigForm<SettingsFormValue> }):
   const tabMode: TabVisibilityMode = pendingMode ?? snap.value?.tabVisibilityMode ?? TAB_VISIBILITY_DEFAULTS.tabVisibilityMode
   const hiddenTabs: readonly TabId[] = normalizeHiddenTabs(pendingHidden ?? snap.value?.hiddenTabs)
 
-  // 表单级不可用提示（整页一次说清，不逐卡重复）。判定顺序不可换：memory 模式下
-  // status 同样是 unavailable，先判 mode 才不会把「远程/临时模式」误报成「该行未就绪」。
+  // 表单级不可用提示（整页一次说清，不逐卡重复）。判定顺序不可换：0.1.7/0.2 的
+  // memory 模式下 status 同样是 unavailable，先判 mode（0.3.0 起该字段已移除，
+  // 保留可选读取兼容旧宿主）才不会把「远程/临时模式」误报成「该行未就绪」。
+  const snapshotMode = (snap as typeof snap & { readonly mode?: 'host' | 'memory' }).mode
   const formNoticeKey: XyKey | undefined =
     snap.status === 'loading' ? 'settings.pref.loading'
-      : snap.mode === 'memory' ? 'settings.pref.unavailable'
+      : snapshotMode === 'memory' ? 'settings.pref.unavailable'
       : snap.status === 'unavailable' ? 'settings.pref.notRegistered'
       : !snap.writable ? 'settings.pref.readOnly'
       : undefined

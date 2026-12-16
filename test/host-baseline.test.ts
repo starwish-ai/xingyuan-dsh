@@ -43,10 +43,10 @@ const gatedPeers = Object.entries(pkg.peerDependencies)
  * 本包声明适配的宿主版本线（逐条按字节核对过接缝的那一版）。
  * 新增一条支持线 = 先核对再往这里加一项，peer 范围与本列表由下面的断言强制同步。
  */
-const SUPPORTED_DSH_VERSIONS = ['0.1.7-rc.1', '0.2.0-rc.1'] as const
+const SUPPORTED_DSH_VERSIONS = ['0.1.7-rc.1', '0.2.0-rc.1', '0.3.0-rc.2'] as const
 
 /** 没核对过的下一代：peer 范围必须仍然拦住它（放开＝无声承诺）。 */
-const UNTESTED_DSH_VERSION = '0.3.0-rc.1'
+const UNTESTED_DSH_VERSION = '0.4.0-rc.1'
 
 /**
  * 用宿主补丁的方言读 cordis.patch.yml（`!!js` 与本测试无关，读成不透明表达式节点即可，

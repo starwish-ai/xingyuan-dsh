@@ -5,6 +5,23 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.8] - 2026-12-16
+
+Support DeepSeek Harness `0.3.0-rc.2` while keeping the `0.1.7-rc.1` and `0.2.0-rc.1` lines
+admitted. Typecheck, build and all 314 tests pass against the 0.3.0-rc.2 dependency surface.
+
+### Changed
+- DSH peer ranges now include `^0.3.0-rc.2`; devDependencies are pinned to `0.3.0-rc.2`
+  (cordis 4.2.0 / schemastery 3.20.0 / zod 4.6.6). The next untested line `0.4.0-rc.1`
+  stays refused by the host compatibility gate.
+- Removed the retired `@deepseek-ai/dsh-client-ui-settings-plugins` peer/dev dependency and
+  client injection entry.
+- Storage adapters implement the 0.3 batch-delete contract (`KvTable.deleteMany` /
+  `KvUnit.deleteRecords`); the settings page no longer depends on the removed
+  `ConfigFormSnapshot.mode` field (optional read kept for older hosts).
+- Loader integration tests read the 0.3 tool registry (`getAll()`) and mount the session-data,
+  session-projection and native tool-registry providers required by the 0.3 composition.
+
 ## [0.6.7] - 2026-09-29
 
 Close the parity gap that the host's newly shipped practice rule

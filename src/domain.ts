@@ -215,6 +215,16 @@ function guardTable<K extends string, V>(table: KvTable<K, V>, schema: ZodType<V
       await table.put(key, value)
     },
     delete: (key) => table.delete(key),
+    deleteMany: async (keys) => {
+      const batch = table as KvTable<K, V> & { deleteMany?: (keys: readonly K[]) => Promise<number> }
+      if (typeof batch.deleteMany === 'function') return batch.deleteMany(keys)
+      // 0.1.7/0.2 宿主没有 deleteMany：逐键删除等价兜底，保持多版本声明为真
+      let removed = 0
+      for (const key of new Set(keys)) {
+        if (table.get(key) !== undefined && await table.delete(key)) removed++
+      }
+      return removed
+    },
     update: (key, fn) => table.update(key, (current) => {
       const next = fn(current)
       guardSchema(schema, label, next)

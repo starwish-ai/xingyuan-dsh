@@ -1,11 +1,18 @@
 # 星愿 Dsh 插件开发文档
 
 > 本文档描述独立项目 `@starwish-ai/xingyuan-dsh` 的架构、核心机制与开发规范，面向后续在本仓库上迭代的开发者。
-> 接口基线：DeepSeek Harness（下称 dsh）**两条版本线并存** —— peer 一律写
-> `^0.1.7-rc.1 || ^0.2.0-rc.1`（16 个 dsh-* peer 同形）。dsh 处于技术预览期，API 可能变动；
+> 接口基线：DeepSeek Harness（下称 dsh）**三条版本线并存** —— peer 一律写
+> `^0.1.7-rc.1 || ^0.2.0-rc.1 || ^0.3.0-rc.2`（15 个 dsh-* peer 同形）。dsh 处于技术预览期，API 可能变动；
 > 升级依赖版本前先核对官方 release notes 与 §12 参考文档。**加一条新版本线必须先逐包核对，
 > 再往 `test/host-baseline.test.ts` 的 `SUPPORTED_DSH_VERSIONS` 里加**——该表同时把没核对过的
-> 下一代（现为 `0.3.0-rc.1`）拦在门外，放开范围＝无声承诺。
+> 下一代（现为 `0.4.0-rc.1`）拦在门外，放开范围＝无声承诺。
+> （0.3.0-rc.2 增量要点（**本仓库已跟进**，2026-12-16 逐包核对 + `typecheck/build/test` 全绿）：
+> 兼容闸门只看声明出来的 peer，故 peer 范围新增 `^0.3.0-rc.2`、devDependencies 钉住
+> `0.3.0-rc.2`（cordis 4.2.0 / schemastery 3.20.0 / zod 4.6.6）；移除已下线的
+> `@deepseek-ai/dsh-client-ui-settings-plugins` 声明；存储句柄补 `KvTable.deleteMany` /
+> `KvUnit.deleteRecords` 批删契约；设置页不再依赖已移除的 `ConfigFormSnapshot.mode`
+> （旧宿主保留可选读取）；loader 测试改读 `ctx.tools.getAll()` 并补挂
+> session-data / session-projection / tool-registry-native。）
 > （0.2.0-rc.1 增量要点（**本仓库已跟进**，2026-09-29 逐包按字节比对 + `typecheck/build/test` 全绿，
 > 业务代码零改动）：
 > ① **本次唯一的破坏点在声明而不在 API**——0.6.5 的 peer 写 `^0.1.7-rc.1`，而闸门用
@@ -109,9 +116,9 @@ agent 选择器出现「星愿」即安装成功。
 | 数据持久化 | 自带 sqlite 后端，`~/.dsh/xingyuan/xingyuan.sqlite` |
 
 技术栈：TypeScript（Node ≥22.5）+ Cordis 插件框架 + React 18（client 半侧）
-+ `node:sqlite` + zod；peer 依赖 `@deepseek-ai/dsh-*` 同时 admit 两条宿主线
-  `^0.1.7-rc.1 || ^0.2.0-rc.1`（host 侧 8 + client 半侧 6 + 补丁点名的 dsh-agent-preset /
-  dsh-schedule，共 16 个；rc.1 起的兼容闸门只看声明出来的 peer，多版本承诺由
++ `node:sqlite` + zod；peer 依赖 `@deepseek-ai/dsh-*` 同时 admit 三条宿主线
+  `^0.1.7-rc.1 || ^0.2.0-rc.1 || ^0.3.0-rc.2`（host 侧 8 + client 半侧 5 + 补丁点名的 dsh-agent-preset /
+  dsh-schedule，共 15 个；rc.1 起的兼容闸门只看声明出来的 peer，多版本承诺由
   `test/host-baseline.test.ts` 逐条放行判定锁死，见 §11 与文档头增量要点）；
   `@deepseek-ai/cordis` 跟随宿主 4.x（独立版本线）；`@deepseek-ai/schemastery`
   为 `*`，跟随宿主。
@@ -1063,10 +1070,10 @@ pnpm test      # vitest run
   且不得虚标（每个 peer 需有源码 import / 补丁点名 / 对应服务键三选一的证据）。
   0.1.7-rc.1 的闸门只认**声明出来的** peer，这张表就是「覆盖面 = 真实依赖面」的证明。
   另两面锁「**多版本适配**是声明不是口头」：`SUPPORTED_DSH_VERSIONS`（现为
-  `0.1.7-rc.1 / 0.2.0-rc.1`）里**每一条**宿主线都必须被全部 peer 范围以宿主同判定
+  `0.1.7-rc.1 / 0.2.0-rc.1 / 0.3.0-rc.2`）里**每一条**宿主线都必须被全部 peer 范围以宿主同判定
   （`semver.satisfies(线, 范围, {includePrerelease:true})`）放行——0.6.5 只写一条线，
   用户升 0.2.0-rc.1 后整包被跳过、真机表现为星愿彻底消失；同时钉版必须落在该列表内
-  （防列表与实装脱钩），且**未核对的下一代（`0.3.0-rc.1`）必须被拦住**
+  （防列表与实装脱钩），且**未核对的下一代（`0.4.0-rc.1`）必须被拦住**
   （放开范围＝无声承诺，加线要先核对再改这张表）。
 - **提示词对宿主能力保持中立**（`prompts.test.ts`）：本包 peer 同时声明两条宿主线，而宿主
   schedule 的提醒能力在两版上不同（0.1.7 仅一次性/session-local，0.2.0 起有 daily/weekly/cron
@@ -1256,8 +1263,8 @@ npm provenance 开启）。
   用户自定义值留在 `settings.yaml.imported` 里成为死数据。有意接受重置（2026-09-23 决策），
   不做迁移。
 - **基线越过 0.1.6 后不再兼容旧宿主**：client 半侧硬依赖 0.1.7 的 `configForms` 服务，
-  旧宿主上整半侧不激活。peer 范围现为 `^0.1.7-rc.1 || ^0.2.0-rc.1`（含 client 半侧 6 包，
-  两条宿主线同时放行——0.6.5 那次只写一条线，用户升 0.2.0-rc.1 后整包被闸门跳过，见文档头），
+  旧宿主上整半侧不激活。peer 范围现为 `^0.1.7-rc.1 || ^0.2.0-rc.1 || ^0.3.0-rc.2`（含 client 半侧 5 包，
+  三条宿主线同时放行——0.6.5 那次只写一条线，用户升 0.2.0-rc.1 后整包被闸门跳过，见文档头），
   且 **0.1.7-rc.1 起它真的是闸门了**：dsh 在装配前用
   `semver.satisfies(宿主版本, peer范围, {includePrerelease:true})` 校验包声明的每个
   `@deepseek-ai/dsh*` peer，不符者**整包静默跳过**（豁免：profile 的 `compatibility.json`
@@ -1271,8 +1278,9 @@ npm provenance 开启）。
   宿主降级为 memory 模式（`ConfigFormSnapshot.mode === 'memory'`、`writable: false`，
   `set()` 直接返回 false 不上 wire）。这是 dsh 的安全约束（settings RPCs are
   loopback-only），设置页只能提示，无法绕过。
-- dsh 技术预览期，peer 同时声明 `0.1.7-rc.1` 与 `0.2.0-rc.1` 两条线（**rc**：settings 与会话格式
-  曾在两周内各换过一次，schedule 子系统在 0.2.0 又被整体重写，见文档头两条注）；
+- dsh 技术预览期，peer 同时声明 `0.1.7-rc.1`、`0.2.0-rc.1` 与 `0.3.0-rc.2` 三条线（**rc**：settings 与会话格式
+  曾在两周内各换过一次，schedule 子系统在 0.2.0 又被整体重写，0.3.0 移除 settings-plugins 包并新增批删契约，
+  见文档头增量要点）；
   devDependencies 只钉其中最新的一版做 typecheck/测试，另一版靠「范围必须放行 + 逐包字节比对」
   兜住——**同版本号不同行为仍然只能靠真机回路发现**（§5.11 教训不变）。
   跨版本升级前核对 release notes 与排障索引，并按 §5.10 回路做真机验证。
