@@ -23,10 +23,12 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - run: pnpm test
-      # 预发布版本打 alpha tag，避免 latest 指向 alpha
+      # 预发布版本打 alpha tag，避免 latest 指向 alpha；版本已存在（如手动发布过）则跳过
       - run: |
           VERSION=$(node -p "require('./package.json').version")
-          if [[ "$VERSION" == *-* ]]; then
+          if npm view "@starwish-ai/xingyuan-dsh@$VERSION" version --registry=https://registry.npmjs.org >/dev/null 2>&1; then
+            echo "Version $VERSION is already published on npm; skipping publish."
+          elif [[ "$VERSION" == *-* ]]; then
             npm publish --tag alpha --provenance
           else
             npm publish --provenance
