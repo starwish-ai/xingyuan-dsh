@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "XingYuan Wishes",
-    "description": "Wish and habit companion for dsh: create wishes and tasks in chat, check in on scheduled days, micro-actions, memories and growth charts."
+    "title": "XingYuan wishes",
+    "description": "Wish and habit companion for DeepSeek Harness: in a XingYuan-preset session, create wishes, break down tasks, and check in on opportunity days through chat, with Today / Wishes / Tasks / Calendar / Growth / Memory views and Settings → XingYuan; all data stays local."
   }
 }

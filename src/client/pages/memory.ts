@@ -1,11 +1,10 @@
 /** 记忆页：搜索/新增/编辑/删除/清空 + 分页加载更多（offset/limit，任意条数可浏览）。 */
-import { createElement, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactElement } from 'react'
+import { createElement, useCallback, useEffect, useRef, useState, type ReactElement } from 'react'
 import { getJson, postAction, ActionError } from '../api.js'
 import { useXyT, t as translate } from '../i18n.js'
 import { localYmd, softConfirm, softConfirmDanger, useActionGuard, usePageData, useScrollTopOnMount, useStableScrollbar } from '../hooks.js'
-import { PageEmpty, PageError, PageSkeleton, StaleBanner, toast, IconEdit, IconTrash, focusPageTitle } from '../ui.js'
+import { NoPresetHint, PageEmpty, PageError, PageSkeleton, StaleBanner, toast, IconEdit, IconTrash, focusPageTitle } from '../ui.js'
 import { getViewState, setViewState } from '../view-state.js'
-import { todayHintStore } from '../tab-hint.js'
 import { formatMediumDate } from './format.js'
 import type { MemoriesPayload, MemoryItem } from './types.js'
 
@@ -42,7 +41,6 @@ function impLabel(id: string): string {
 export function MemoryPage(): ReactElement {
   const t = useXyT()
   // 始终显示 × 非星愿会话：与今日页同一轻提示（空态里的「在对话里告诉我」对该会话不成立）
-  const showNoPresetHint = useSyncExternalStore(todayHintStore.subscribe, todayHintStore.getSnapshot)
   const stabilize = useStableScrollbar()
   useScrollTopOnMount()
   // 搜索词跨标签切换保留（view-state 快照）：搜到一半切走再回来不丢词
@@ -267,7 +265,7 @@ export function MemoryPage(): ReactElement {
 
   return createElement('div', { className: 'xy-page', ref: stabilize },
     stale ? createElement(StaleBanner, { onRetry: () => void page.reload() }) : null,
-    showNoPresetHint ? createElement('p', { className: 'xy-hint' }, t('today.noPresetHint')) : null,
+    createElement(NoPresetHint),
     createElement('div', { className: 'xy-page-head' },
       createElement('h2', { className: 'xy-page-title' }, t('memory.pageTitle')),
       createElement('span', { className: 'xy-meta' }, t('memory.summary', { total: data.total }))),

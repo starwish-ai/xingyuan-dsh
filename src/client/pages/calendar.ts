@@ -3,7 +3,7 @@ import { createElement, useEffect, useRef, useState, type ReactElement } from 'r
 import { calendarUrl, dayUrl, getJson, postAction } from '../api.js'
 import { t } from '../i18n.js'
 import { softConfirm, useActionGuard, usePageData, useScrollTopOnMount, useStableScrollbar, localYmd } from '../hooks.js'
-import { PageError, PageSkeleton, StaleBanner, toast } from '../ui.js'
+import { NoPresetHint, PageError, PageSkeleton, StaleBanner, toast } from '../ui.js'
 import { getViewState, setViewState } from '../view-state.js'
 import { cycleLabel, dateSuffix, formatFriendlyDate, formatMonth, formatShortDate } from './format.js'
 import type { CalendarPayload, DayPayload } from './types.js'
@@ -178,6 +178,7 @@ export function CalendarPage(): ReactElement {
     : detail.tasks.filter((task) => task.claimed)
 
   return createElement('div', { className: 'xy-page', ref: stabilize },
+    createElement(NoPresetHint),
     // 月份导航居中（日历惯例）：‹ 标题 › 成组居中，「回到本月」绝对定位贴右缘不挤占中轴
     createElement('div', { className: 'xy-page-head xy-calnav' },
       createElement('button', { className: 'xy-btn', 'aria-label': t('cal.prevMonth'), onClick: () => goMonth(-1) }, '‹'),

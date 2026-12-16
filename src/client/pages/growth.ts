@@ -3,7 +3,7 @@ import { createElement, useState, type ReactElement } from 'react'
 import { useXyT, activeLocale, type XyKey } from '../i18n.js'
 import { t as translate } from '../i18n.js'
 import { recentRangeDays, usePageData, useScrollTopOnMount, useStableScrollbar } from '../hooks.js'
-import { PageError, PageSkeleton, StaleBanner } from '../ui.js'
+import { NoPresetHint, PageError, PageSkeleton, StaleBanner } from '../ui.js'
 import { formatShortDate } from './format.js'
 import type { GrowthPayload, RangePayload } from './types.js'
 /**
@@ -149,6 +149,7 @@ export function GrowthPage(): ReactElement {
   const stale = growth.error !== undefined
 
   return createElement('div', { className: 'xy-page', ref: stabilize },
+    createElement(NoPresetHint),
     createElement('div', {
       className: 'xy-hero',
       // 实色双档渐变（78% 混黑深档 → 基档）：白色文字对底色对比 ≥4.5:1 在两种壳主题下

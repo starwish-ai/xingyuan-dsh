@@ -32,6 +32,7 @@ const require = createRequire(import.meta.url)
 const pkg = require('../package.json') as {
   peerDependencies: Record<string, string>
   devDependencies: Record<string, string>
+  engines?: { dsh?: string }
   dsh?: { client?: { inject?: string[] } }
 }
 
@@ -123,6 +124,21 @@ describe('dsh 版本闸门对拍（peer 范围 ↔ 钉住版本 ↔ 实装版本
         `peer ${name} 范围 ${range} 把未核对的 ${UNTESTED_DSH_VERSION} 也放行了`,
       ).toBe(false)
     }
+  })
+
+  it('engines.dsh 按最新宿主规范声明，覆盖支持版本线并拦住未核对版本', () => {
+    const range = pkg.engines?.dsh
+    expect(typeof range === 'string' && range.trim() !== '', 'package.json 需声明 engines.dsh 版本范围').toBe(true)
+    for (const version of SUPPORTED_DSH_VERSIONS) {
+      expect(
+        semver.satisfies(version, range!, { includePrerelease: true }),
+        `engines.dsh ${range} 未放行已核对版本线 ${version}`,
+      ).toBe(true)
+    }
+    expect(
+      semver.satisfies(UNTESTED_DSH_VERSION, range!, { includePrerelease: true }),
+      `engines.dsh ${range} 把未核对的 ${UNTESTED_DSH_VERSION} 也放行了`,
+    ).toBe(false)
   })
 
   it('node_modules 实装版本与 devDependencies 钉版一致（typecheck 面 == 发布声明面）', () => {

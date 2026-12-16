@@ -2,7 +2,7 @@
  * 标签页显隐（后三组同挂 bundle 主行的 volatile 配置表单，未选星愿也可调）。 */
 import { createElement, useEffect, useRef, useState, useSyncExternalStore, type ReactElement } from 'react'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
-import { getJson, postJson } from '../api.js'
+import { describeError, getJson, postJson } from '../api.js'
 import { toastError } from '../ui.js'
 import { useXyT, activeLocale, type XyKey } from '../i18n.js'
 import { TAB_IDS, TAB_VISIBILITY_DEFAULTS, normalizeHiddenTabs, type TabId, type TabVisibilityMode } from '../../tab-policy.js'
@@ -164,7 +164,7 @@ export function SettingsSection(props: { form: ConfigForm<SettingsFormValue> }):
         setOccupationDraft(p.occupation ?? '')
         setInterestsDraft((p.interests ?? []).join(activeLocale() === 'en' ? ', ' : '、'))
       })
-      .catch((e: unknown) => { if (seq === profileSeqRef.current) setProfileError(e instanceof Error ? e.message : String(e)) })
+      .catch((e: unknown) => { if (seq === profileSeqRef.current) setProfileError(describeError(e)) })
   }
 
   useEffect(loadProfile, [])

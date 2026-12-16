@@ -3,9 +3,17 @@
  * 插画为内联 SVG 线稿（stroke 走主题令牌、点缀走品牌强调色），深浅色自适应，
  * aria-hidden（语义文案由调用方提供）——替代 emoji 主视觉的「廉价感」。
  */
-import { createElement, type ReactElement } from 'react'
+import { createElement, useSyncExternalStore, type ReactElement } from 'react'
 import { describeError } from './api.js'
-import { t } from './i18n.js'
+import { t, useXyT } from './i18n.js'
+import { todayHintStore } from './tab-hint.js'
+
+/** 六个会话视图页共用的「始终显示 × 非星愿会话」轻提示。 */
+export function NoPresetHint(): ReactElement | null {
+  const t = useXyT()
+  const show = useSyncExternalStore(todayHintStore.subscribe, todayHintStore.getSnapshot)
+  return show ? createElement('p', { className: 'xy-hint' }, t('today.noPresetHint')) : null
+}
 
 // ===== Toast（壳内轻提示）=====
 

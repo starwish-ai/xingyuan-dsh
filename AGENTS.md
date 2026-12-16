@@ -7,8 +7,9 @@
 > 再往 `test/host-baseline.test.ts` 的 `SUPPORTED_DSH_VERSIONS` 里加**——该表同时把没核对过的
 > 下一代（现为 `0.4.0-rc.1`）拦在门外，放开范围＝无声承诺。
 > （0.3.0-rc.2 增量要点（**本仓库已跟进**，2026-12-16 逐包核对 + `typecheck/build/test` 全绿）：
-> 兼容闸门只看声明出来的 peer，故 peer 范围新增 `^0.3.0-rc.2`、devDependencies 钉住
-> `0.3.0-rc.2`（cordis 4.2.0 / schemastery 3.20.0 / zod 4.6.6）；移除已下线的
+> 兼容闸门只看声明出来的 peer，故 peer 范围新增 `^0.3.0-rc.2`、并同步在 `engines.dsh` 声明
+> 同一支持范围（最新 `dsh-doc/references/dsh-version.md` 规范：`engines.dsh` 存在时由它单独判定）；
+> devDependencies 钉住 `0.3.0-rc.2`（cordis 4.2.0 / schemastery 3.20.0 / zod 4.6.6）；移除已下线的
 > `@deepseek-ai/dsh-client-ui-settings-plugins` 声明；存储句柄补 `KvTable.deleteMany` /
 > `KvUnit.deleteRecords` 批删契约；设置页不再依赖已移除的 `ConfigFormSnapshot.mode`
 > （旧宿主保留可选读取）；loader 测试改读 `ctx.tools.getAll()` 并补挂

@@ -5,6 +5,21 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.9] - 2026-12-16
+
+Follow the latest DeepSeek Harness plugin manifest guidance and polish cross-page UX and
+documentation.
+
+### Changed
+- Declare the supported DSH range in `engines.dsh` (`^0.1.7-rc.1 || ^0.2.0-rc.1 || ^0.3.0-rc.2`)
+  alongside the peer ranges; the next untested line `0.4.0-rc.1` stays refused.
+- Extract a shared `NoPresetHint` component and render the "always show × non-XingYuan session"
+  notice on all six session views (Calendar and Growth previously missed it).
+- Localize settings-page profile load failures through `describeError` instead of showing raw
+  error messages.
+- Update `locale/*.json` display metadata to describe usage entry points, view tabs, settings
+  page and local-only storage; streamline the Chinese and English READMEs.
+
 ## [0.6.8] - 2026-12-16
 
 Support DeepSeek Harness `0.3.0-rc.2` while keeping the `0.1.7-rc.1` and `0.2.0-rc.1` lines
