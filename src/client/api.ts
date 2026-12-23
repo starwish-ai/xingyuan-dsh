@@ -30,6 +30,14 @@ export type ActionErrorCode =
   | 'bad_json_body'
   | 'bad_coach_style'
   | 'bad_interests'
+  // 数据与备份（服务端 BackupError / requireBackup；仅设置页用户操作触发）
+  | 'invalid_backup'
+  | 'backup_too_large'
+  | 'backup_not_found'
+  | 'backup_failed'
+  | 'backup_unavailable'
+  | 'restore_failed'
+  | 'restore_rollback_failed'
 
 /** 携带稳定 code 的业务错误：message 为中文兜底文案，code 供客户端本地化。 */
 export class ActionError extends Error {
@@ -69,6 +77,13 @@ const ERROR_KEY: Record<ActionErrorCode, XyKey> = {
   bad_json_body: 'err.bad_json_body',
   bad_coach_style: 'err.bad_coach_style',
   bad_interests: 'err.bad_interests',
+  invalid_backup: 'err.invalid_backup',
+  backup_too_large: 'err.backup_too_large',
+  backup_not_found: 'err.backup_not_found',
+  backup_failed: 'err.backup_failed',
+  backup_unavailable: 'err.backup_unavailable',
+  restore_failed: 'err.restore_failed',
+  restore_rollback_failed: 'err.restore_rollback_failed',
 }
 
 /** 网络层失败的浏览器原文是英文技术串（Chrome "Failed to fetch"、Safari "Load failed"、
@@ -86,8 +101,8 @@ export function describeError(e: unknown): string {
   return key !== undefined ? t(key, e.params) : e.message
 }
 
-export async function postAction(path: string, body: Record<string, unknown>): Promise<Record<string, unknown>> {
-  return postJson(`/xingyuan/api/action/${path}`, body)
+export async function postAction(path: string, body: Record<string, unknown>, timeoutMs?: number): Promise<Record<string, unknown>> {
+  return postJson(`/xingyuan/api/action/${path}`, body, timeoutMs)
 }
 
 /** 当日数据 URL：今日页/日历页多条取数路径共用同一构造（§5.10 URL 纪律——
@@ -105,9 +120,9 @@ export function calendarUrl(month: string): string {
  * 不满足 dsh 壳的保守浏览器矩阵（同 color-mix 禁令的判断口径），不用。 */
 const REQUEST_TIMEOUT_MS = 15_000
 
-async function fetchWithTimeout(path: string, init: RequestInit): Promise<Response> {
+async function fetchWithTimeout(path: string, init: RequestInit, timeoutMs: number = REQUEST_TIMEOUT_MS): Promise<Response> {
   const controller = new AbortController()
-  const timer = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs)
   try {
     return await fetch(path, { ...init, signal: controller.signal })
   } catch (e) {
@@ -119,13 +134,13 @@ async function fetchWithTimeout(path: string, init: RequestInit): Promise<Respon
   }
 }
 
-export async function postJson<T = Record<string, unknown>>(path: string, body: Record<string, unknown>): Promise<T> {
+export async function postJson<T = Record<string, unknown>>(path: string, body: Record<string, unknown>, timeoutMs?: number): Promise<T> {
   const response = await fetchWithTimeout(path, {
     method: 'POST',
     // x-xingyuan-write：服务端跨站写闸门的凭证头（见 src/routes/index.ts 的说明），改名须同步
     headers: { 'content-type': 'application/json', 'x-xingyuan-write': '1' },
     body: JSON.stringify(body),
-  })
+  }, timeoutMs)
   return parsePayload<T>(response, () => t('common.actionFailed'))
 }
 

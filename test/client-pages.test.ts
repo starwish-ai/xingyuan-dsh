@@ -8,6 +8,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { calendarUrl, dayUrl } from '../src/client/api.js'
+import { backupFileName, parseBackupFileText } from '../src/client/backup-io.js'
 import { memoryListUrl } from '../src/client/pages/memory.js'
 import { latestCheckedDate } from '../src/client/pages/detail.js'
 import { getApi, postApi } from '../src/routes/api.js'
@@ -17,6 +18,20 @@ import type { XingyuanStore } from '../src/domain.js'
 import { todayIso } from '../src/opportunity.js'
 import { claimTask, createTask, performCheckIn } from '../src/store.js'
 import { memoryStore } from './memory-store.js'
+
+describe('备份文件客户端预检（纯函数）', () => {
+  it('导出文件名只含安全字符（无冒号/斜杠，跨平台可保存）', () => {
+    expect(backupFileName(new Date('2026-12-23T09:05:07.123Z'))).toBe('xingyuan-backup-20261223T090507Z.json')
+  })
+
+  it('合法信封通过预检；坏 JSON、非对象、错误格式/版本均返回 invalid_backup', () => {
+    expect(parseBackupFileText('{"format":"xingyuan-backup","formatVersion":1,"data":{}}'))
+      .toEqual({ ok: true, value: { format: 'xingyuan-backup', formatVersion: 1, data: {} } })
+    for (const text of ['{oops', '[]', 'null', '"x"', '{"format":"other","formatVersion":1}', '{"format":"xingyuan-backup","formatVersion":99}']) {
+      expect(parseBackupFileText(text), text).toEqual({ ok: false, code: 'invalid_backup' })
+    }
+  })
+})
 
 function makeDeps(store: XingyuanStore): ApiDeps {
   const config: RoutesConfig = { rangeDefaultDays: 7, rangeMaxDays: 31, memoryListLimit: 500 }

@@ -390,7 +390,7 @@ const memorySection = `
   </section>
   <div class="xy-memfoot">
     <button class="xy-btn xy-btn-danger" type="button">清空全部记忆</button>
-    <span class="xy-meta">删除与清空不可恢复；注入条数上限在 设置 → 星愿 调整。</span>
+    <span class="xy-meta">删除与清空前会自动创建本地快照（可在 设置 → 星愿 → 数据与备份 恢复）；注入条数上限在 设置 → 星愿 调整。</span>
   </div>
 </div>`
 
@@ -435,7 +435,7 @@ const settingsSection = `
           <label class="xy-setrow"><span class="xy-setrow-main"><span class="xy-setrow-label">领取任务</span></span><input type="checkbox" class="xy-toggle" name="confirmOps.claim"></label>
           <label class="xy-setrow"><span class="xy-setrow-main"><span class="xy-setrow-label">修改愿望/任务/分类</span></span><input type="checkbox" class="xy-toggle" name="confirmOps.update"></label>
           <label class="xy-setrow"><span class="xy-setrow-main"><span class="xy-setrow-label">保存记忆</span></span><input type="checkbox" class="xy-toggle" name="confirmOps.memorySave"></label>
-          <div class="xy-setrow"><span class="xy-setrow-main"><span class="xy-setrow-label">删除（含批量、微行动重开）</span><span class="xy-setrow-desc">始终确认，不可关闭：删除不可恢复。</span></span><span class="xy-locked">始终开启</span></div>
+          <div class="xy-setrow"><span class="xy-setrow-main"><span class="xy-setrow-label">删除（含批量、微行动重开）</span><span class="xy-setrow-desc">始终确认，不可关闭：删除前会自动创建本地快照。</span></span><span class="xy-locked">始终开启</span></div>
         </div>
       </div>
       <span class="xy-hint">类目明细在总开关开启时生效；默认与之前版本一致。</span>
@@ -470,7 +470,29 @@ const settingsSection = `
       </div>
       <p class="xy-hint">跟随会话：仅星愿预设的会话显示标签页；其他会话自动隐藏。可单独勾选/取消各标签。</p>
     </section>
-    <p class="xy-hint">业务数据存于本机 ~/.dsh/xingyuan/，备份即拷贝该目录。</p>
+    <section class="xy-panel">
+      <h3 class="xy-panel-head">数据与备份</h3>
+      <p class="xy-hint">导出完整备份文件，或把数据恢复到某个本地快照/备份文件。备份包含愿望、任务、打卡、微行动、记忆、画像与部分偏好（写操作确认策略除外）。</p>
+      <div class="xy-save-row" style="flex-wrap:wrap">
+        <button class="xy-btn xy-btn-primary" type="button">导出数据文件</button>
+        <button class="xy-btn" type="button">立即创建快照</button>
+        <button class="xy-btn" type="button">导入备份文件</button>
+      </div>
+      <p class="xy-hint">删除任务/愿望、删除或清空记忆前会自动创建快照；快照写入失败会拒绝删除。只保留最近 20 份。</p>
+      <span class="xy-quick-label">本地快照</span>
+      <div class="xy-setrows">
+        <div class="xy-setrow">
+          <span class="xy-setrow-main"><span class="xy-setrow-label">删除任务前自动备份 · 晨跑 5 公里</span><span class="xy-setrow-desc">1 愿望 · 1 任务 · 1 打卡 · 1 记忆</span><span class="xy-setrow-desc">2026年12月23日 17:20</span></span>
+          <button class="xy-btn" type="button" aria-label="恢复到 2026年12月23日 17:20 的快照">恢复</button>
+        </div>
+        <div class="xy-setrow">
+          <span class="xy-setrow-main"><span class="xy-setrow-label">手动创建</span><span class="xy-setrow-desc">1 愿望 · 1 任务 · 1 打卡 · 1 记忆</span><span class="xy-setrow-desc">2026年12月23日 17:18</span></span>
+          <button class="xy-btn" type="button" aria-label="恢复到 2026年12月23日 17:18 的快照">恢复</button>
+        </div>
+      </div>
+      <p class="xy-hint">仅选择由星愿导出的 .json 备份文件；导入会全量替换当前数据。</p>
+    </section>
+    <p class="xy-hint">业务数据与本地快照位于 ~/.dsh/xingyuan/；也可用上方「数据与备份」导出、导入或恢复。</p>
   </div>
 </div>`
 

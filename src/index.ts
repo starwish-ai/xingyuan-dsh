@@ -8,6 +8,7 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
+import { join } from 'node:path'
 // 纯类型导入：只取 dsh-settings 对 Context.settings 的声明合并，不留运行时 import
 import type {} from '@deepseek-ai/dsh-settings'
 import { storageBackendServiceKey } from '@deepseek-ai/dsh-storage'
@@ -17,9 +18,11 @@ import { PrefSettingsFields, readPrefSettings } from './pref-settings.js'
 import { normalizeHiddenTabs } from './tab-policy.js'
 import type { Domain } from '@deepseek-ai/dsh-storage-domain'
 import { registerXingyuanRoutes } from './routes/index.js'
-import { repairSessionLogs } from './session-log-repair.js'
+import { repairSessionLogs, resolveDshHome } from './session-log-repair.js'
 import { sweepOrphans } from './consistency-sweep.js'
 import { UiSettingsFields } from './ui-settings.js'
+import { BackupError, createBackupService, type BackupService } from './backup.js'
+import { SNAPSHOT_KEEP_DEFAULT } from './backup-format.js'
 
 export { xingyuanDomainSpec, DOMAIN_VERSION, COACH_STYLES } from './domain.js'
 export type { CoachStyle, WishRecord, TaskRecord, CheckinRecord, MemoryRecord, XingyuanStore } from './domain.js'
@@ -46,6 +49,10 @@ const configFields = {
    * 不含星愿事件的文件零写入。
    */
   repairSessionLogs: z.boolean().default(true),
+  /** 本地快照目录；留空 = `$DSH_HOME/xingyuan/snapshots`（默认与业务库同目录树下）。 */
+  backupDir: z.string().default(''),
+  /** 本地自动/手动快照保留份数（轮转上限，夹取到 1–200）。 */
+  backupKeep: z.number().default(SNAPSHOT_KEEP_DEFAULT),
   ...PrefSettingsFields,
   ...UiSettingsFields,
 }
@@ -104,10 +111,21 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     return
   }
   domain = opened
-  ctx.provide('xingyuan', makeXingyuanStore(opened, readPrefs, readUiPrefs, writePrefs))
+  // 备份服务在 store 之后构造（需要 store 读写数据）；store 的 runDestructive 先经闭包引用它，
+  // 首次实际删除发生在激活完成之后，届时 backup 必已就绪。未就绪时 fail-closed 拒绝破坏性操作。
+  let backup: BackupService | undefined
+  const store = makeXingyuanStore(opened, readPrefs, readUiPrefs, writePrefs, async (reason, operation) => {
+    if (backup === undefined) throw new BackupError('backup_failed', '备份服务未就绪，已拒绝破坏性操作')
+    return backup.runDestructive(reason, operation)
+  })
+  const backupDir = config.backupDir.trim() === ''
+    ? join(resolveDshHome(), 'xingyuan', 'snapshots')
+    : config.backupDir
+  backup = createBackupService({ store, dir: backupDir, keep: config.backupKeep })
+  ctx.provide('xingyuan', store)
   // 路由注册经 ctx.effect 挂载：register 返回的 disposer 在卸载/HMR 时注销 /xingyuan
   // 前缀——否则重激活会因重复 (kind,path) 抛错，旧 handler 还会服务已关闭的领域
-  ctx.effect(() => registerXingyuanRoutes(webServer, ctx.xingyuan, config))
+  ctx.effect(() => registerXingyuanRoutes(webServer, ctx.xingyuan, config, backup))
   // 启动一致性清扫（契约内无事务的级联删除补偿控制）：fire-and-forget 不阻塞激活，
   // 异常只告警——清扫是收敛性补救，失败留给下次启动重试
   void sweepOrphans(ctx.xingyuan)

@@ -190,6 +190,9 @@ body[data-ds-dark-theme] .xy-badge-cat{background:hsl(var(--cat-h,275) calc(var(
 .xy-toast-info .xy-toast-glyph{background:var(--xyd-accent);color:var(--xyd-on-accent)}
 .xy-toast-error .xy-toast-glyph{background:var(--xyd-danger-bg);color:var(--xyd-on-danger)}
 .xy-toast-text{min-width:0;overflow-wrap:anywhere}
+.xy-toast-action{flex:none;padding:2px 9px;border:1px solid var(--xyd-accent);border-radius:6px;background:transparent;color:var(--xyd-accent);font-size:12px;font-weight:600;line-height:1.5;cursor:pointer}
+@media (hover:hover) and (pointer:fine){.xy-toast-action:hover{background:var(--xyd-hover)}}
+.xy-toast-action:focus-visible{outline:2px solid var(--xyd-accent);outline-offset:1px}
 
 /* ===== 应用内确认弹窗 =====
  * 原生 window.confirm 的替代：遮罩 + 面板卡，全部走主题令牌（深浅色自适应）。

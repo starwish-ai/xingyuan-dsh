@@ -11,6 +11,8 @@ import { fileURLToPath } from 'node:url'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { registerXingyuanRoutes } from '../src/routes/index.js'
 import type { RoutesConfig } from '../src/routes/config.js'
+import type { ApiDeps } from '../src/routes/api.js'
+import { BackupError } from '../src/backup.js'
 import { memoryStore } from './memory-store.js'
 
 type RouteHandler = (req: IncomingMessage, res: ServerResponse) => void
@@ -18,7 +20,7 @@ type RouteHandler = (req: IncomingMessage, res: ServerResponse) => void
 const pkgRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
 
 /** 捕获 registerXingyuanRoutes 注册的 handler（宿主契约：register 返回 disposer）。 */
-function captureHandler(): RouteHandler {
+function captureHandler(backup?: ApiDeps['backup']): RouteHandler {
   let captured: RouteHandler | undefined
   const fakeWebServer = {
     register: (opts: { handler: RouteHandler }) => {
@@ -27,7 +29,7 @@ function captureHandler(): RouteHandler {
     },
   }
   const config: RoutesConfig = { rangeDefaultDays: 7, rangeMaxDays: 31, memoryListLimit: 500 }
-  registerXingyuanRoutes(fakeWebServer as unknown as Parameters<typeof registerXingyuanRoutes>[0], memoryStore(), config)
+  registerXingyuanRoutes(fakeWebServer as unknown as Parameters<typeof registerXingyuanRoutes>[0], memoryStore(), config, backup)
   if (captured === undefined) throw new Error('handler 未被注册')
   return captured
 }
@@ -101,6 +103,25 @@ describe('HTTP 壳：错误协议分层（客户端本地化依赖的稳定契�
     const { status, payload } = await call(handler, 'POST', '/xingyuan/api/action/checkin', JSON.stringify({ pad: 'x'.repeat(70 * 1024) }), { 'x-xingyuan-write': '1' })
     expect(status).toBe(413)
     expect(payload.code).toBe('payload_too_large')
+  })
+
+  it('备份导入专属上限：超 64KB 的导入体不被通用上限拦截，进入动作面（未接服务 → 503 backup_unavailable）', async () => {
+    const body = JSON.stringify({ backup: { format: 'xingyuan-backup', pad: 'x'.repeat(70 * 1024) } })
+    const { status, payload } = await call(handler, 'POST', '/xingyuan/api/action/backup-import', body, { 'x-xingyuan-write': '1' })
+    expect(status).toBe(503)
+    expect(payload.code).toBe('backup_unavailable')
+  })
+
+  it('备份服务错误按 BackupError 的稳定 code/status 透传（404 backup_not_found）', async () => {
+    const backup = {
+      restoreSnapshot: async () => { throw new BackupError('backup_not_found', '找不到该快照，可能已被清理') },
+    } as unknown as ApiDeps['backup']
+    const backupHandler = captureHandler(backup)
+    const { status, payload } = await call(
+      backupHandler, 'POST', '/xingyuan/api/action/backup-restore', JSON.stringify({ id: 'snap-missing' }), { 'x-xingyuan-write': '1' },
+    )
+    expect(status).toBe(404)
+    expect(payload.code).toBe('backup_not_found')
   })
 
   it('领域校验失败（缺必填字段）→ 400 + ActionError 稳定 code + params（客户端插值载体）', async () => {

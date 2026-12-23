@@ -5,6 +5,51 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.0] - 2026-12-23
+
+Data recoverability MVP: destructive actions now create a local snapshot first, and users can
+export, import, and restore full data from Settings → XingYuan → Data & backup.
+
+### Added
+- **Data & backup card in Settings**: export a full JSON backup, create a manual snapshot, list
+  local snapshots with counts/reason/time, restore a snapshot, or import a previously exported
+  file. Restores/imports validate first, snapshot the current data as `pre-restore`, replace all
+  data, roll back automatically on failure, and reload the page on success.
+- **Automatic snapshots before destructive actions**: deleting a task/wish (single or bulk),
+  deleting/clearing memories, restarting a micro-action, and replacing an already finished
+  micro-step plan from `start_micro_action` create a local snapshot first. If the snapshot cannot
+  be written, the destructive operation is refused (fail-closed).
+- **Undo toast after page deletions**: deleting a task/wish/memory from the UI now offers a
+  one-click Undo that restores the pre-delete snapshot.
+- **Backup module & tests**: `src/backup.ts` (schema/semantic validation, serialized queue,
+  rollback, rotation, path-safe snapshot ids), shared `src/backup-format.ts`, client prechecks
+  (`src/client/backup-io.ts`), unit tests (`test/backup.test.ts`), and a real loader + real sqlite
+  + real HTTP handler end-to-end test (`test/backup-integration.test.ts`).
+  Export also runs through the shared queue; downloads use compact JSON matching the server's
+  size check; imports reject unknown nested fields and invalid micro-action references; restore
+  commits `global` through the same serialized write queue as normal mutations; backup requests
+  use a five-minute client wait instead of the normal 15-second action timeout.
+
+### Changed
+- **Snapshot fail-closed only applies to destructive paths**: normal reads and non-destructive
+  writes are unchanged; startup orphan sweep removes orphans without creating snapshots.
+- **Delete confirmations and tool copy** now state that a local snapshot is created first and can
+  be restored from Settings → XingYuan → Data & backup (instead of claiming deletion is permanent).
+- **Profile form hardening**: nickname/occupation/interests inputs and Save are disabled until the
+  profile has loaded successfully; a failed load shows a localized retry state and can no longer
+  submit an empty draft over the stored profile.
+- **Privacy/security boundary**: backups contain personal data; write-confirmation policy
+  (`confirmWrites` / `confirmOps`) is deliberately excluded from backups and restores and remains
+  user-only in Settings.
+- **Docs & visual mock**: READMEs, AGENTS.md and `debug/gen-mock.ts` describe the new module,
+  actions, config, and backup card.
+
+### Fixed
+- **No silent data loss on backup edge cases**: closing the export/import round-trip gap for large
+  backups, rejecting malformed nested records before any write, and protecting overwrites of a
+  completed micro-step plan with the same pre-operation snapshot guarantee as other destructive
+  paths.
+
 ## [0.6.9] - 2026-12-16
 
 Follow the latest DeepSeek Harness plugin manifest guidance and polish cross-page UX and

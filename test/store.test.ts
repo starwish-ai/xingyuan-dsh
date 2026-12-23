@@ -49,6 +49,7 @@ function memoryStore(): XingyuanStore {
     ...memoryPrefs(),
     newId: () => `id-${++idSeq.n}`,
     checkinKey: (taskId: string, date: string) => `${taskId}|${date}`,
+    runDestructive: async (_reason, operation) => ({ result: await operation() }),
   }
 }
 

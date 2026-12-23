@@ -16,6 +16,7 @@ import {
   type ConfirmOp,
   type SettingsFormValue,
 } from '../../pref-policy.js'
+import { BackupCard } from './backup-card.js'
 
 interface ProfilePayloadLike {
   readonly coachStyle?: string
@@ -232,7 +233,7 @@ export function SettingsSection(props: { form: ConfigForm<SettingsFormValue> }):
   }
 
   const saveCoach = (style: string): void => {
-    if (saving || style === profile?.coachStyle) return
+    if (saving || profile === undefined || style === profile.coachStyle) return
     runSave(() => postJson<{ coachStyle: string }>('/xingyuan/api/profile', { coachStyle: style })
       .then((p) => {
         setProfile((current) => ({ ...(current ?? {}), coachStyle: p.coachStyle }))
@@ -241,7 +242,8 @@ export function SettingsSection(props: { form: ConfigForm<SettingsFormValue> }):
   }
 
   const saveProfile = (): void => {
-    if (saving) return
+    // 画像未成功加载前禁止保存：空草稿会把库里的昵称/职业/兴趣覆盖清空（0.7.0 回归）
+    if (saving || profile === undefined) return
     runSave(() => postJson<ProfilePayloadLike>('/xingyuan/api/profile', {
       nickname: nicknameDraft,
       occupation: occupationDraft,
@@ -266,7 +268,7 @@ export function SettingsSection(props: { form: ConfigForm<SettingsFormValue> }):
           key: id,
           className: `xy-seg-btn${profile?.coachStyle === id ? ' xy-on' : ''}`,
           'aria-pressed': profile?.coachStyle === id,
-          disabled: saving,
+          disabled: saving || profile === undefined,
           onClick: () => saveCoach(id),
         }, t(COACH_KEYS[i]!)))),
       // 分段按钮已表达当前风格，说明行只讲作用不报状态；错误态保留重试入口
@@ -286,6 +288,7 @@ export function SettingsSection(props: { form: ConfigForm<SettingsFormValue> }):
         createElement('input', {
           className: 'xy-input xy-input-wide', placeholder: t('settings.profile.nicknamePlaceholder'), maxLength: 50,
           autoComplete: 'off', name: 'xy-nickname',
+          disabled: profile === undefined,
           value: nicknameDraft, onChange: (e: { target: { value: string } }) => setNicknameDraft(e.target.value),
         })),
       createElement('label', { className: 'xy-field' },
@@ -293,6 +296,7 @@ export function SettingsSection(props: { form: ConfigForm<SettingsFormValue> }):
         createElement('input', {
           className: 'xy-input xy-input-wide', placeholder: t('settings.profile.occupationPlaceholder'), maxLength: 100,
           autoComplete: 'off', name: 'xy-occupation',
+          disabled: profile === undefined,
           value: occupationDraft, onChange: (e: { target: { value: string } }) => setOccupationDraft(e.target.value),
         })),
       createElement('label', { className: 'xy-field' },
@@ -300,11 +304,12 @@ export function SettingsSection(props: { form: ConfigForm<SettingsFormValue> }):
         createElement('input', {
           className: 'xy-input xy-input-wide', placeholder: t('settings.profile.interestsPlaceholder'),
           autoComplete: 'off', name: 'xy-interests',
+          disabled: profile === undefined,
           value: interestsDraft, onChange: (e: { target: { value: string } }) => setInterestsDraft(e.target.value),
         })),
       createElement('div', { className: 'xy-save-row' },
         createElement('button', {
-          className: 'xy-btn xy-btn-primary', disabled: saving, onClick: saveProfile,
+          className: 'xy-btn xy-btn-primary', disabled: saving || profile === undefined, onClick: saveProfile,
         }, saving ? t('settings.profile.saving') : t('settings.profile.save')),
         savedMsg !== '' ? createElement('span', { className: 'xy-saved', role: 'status' },
           // 勾形装饰对读屏隐藏（语义由文案承担），与卡片完成态同一语法
@@ -442,5 +447,6 @@ export function SettingsSection(props: { form: ConfigForm<SettingsFormValue> }):
           }, shown ? createElement('span', { 'aria-hidden': 'true' }, '✓ ') : null, t(TAB_LABEL_KEYS[id]))
         })),
       createElement('p', { className: 'xy-hint' }, t('settings.tabs.hint'))),
+    createElement(BackupCard),
     createElement('p', { className: 'xy-hint' }, t('settings.dataHint')))
 }

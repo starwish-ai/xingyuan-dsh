@@ -6,6 +6,16 @@
 > 升级依赖版本前先核对官方 release notes 与 §12 参考文档。**加一条新版本线必须先逐包核对，
 > 再往 `test/host-baseline.test.ts` 的 `SUPPORTED_DSH_VERSIONS` 里加**——该表同时把没核对过的
 > 下一代（现为 `0.4.0-rc.1`）拦在门外，放开范围＝无声承诺。
+> （0.7.0 增量要点（**数据可恢复 MVP，2026-12-23**）：破坏性操作前自动拍本地快照、
+> 设置页「数据与备份」支持导出/导入/恢复，快照写入失败拒绝删除；详见 §5.12。
+> 新增 `src/backup-format.ts`（host/client 共用格式）与 `src/backup.ts`（校验/队列/回滚/轮转）；
+> store 增 `runDestructive`（默认直通、生产接备份队列）；cascade 公开删除入口返回
+> `{task/tasks/snapshotId}`，批量删除整批一份快照；`deleteMemory/clearMemories` 返回回执对象。
+> 新增 5 个 POST 用户专属动作 `backup-list/create/export/restore/import`（不是模型工具）；
+> 导入请求体上限放宽到 64MB+1MB（其它动作仍 64KB）。设置页画像表单加载成功前禁用输入与
+> 保存，修复「加载失败/在途时点保存用空草稿清空库内画像」。新增 23 个测试（总数 338）：
+> `test/backup.test.ts`（17）与 `test/backup-integration.test.ts`（2，真实 Loader+sqlite+路由
+> handler）及 routes-shell/client-pages 增补。）
 > （0.3.0-rc.2 增量要点（**本仓库已跟进**，2026-12-16 逐包核对 + `typecheck/build/test` 全绿）：
 > 兼容闸门只看声明出来的 peer，故 peer 范围新增 `^0.3.0-rc.2`、并同步在 `engines.dsh` 声明
 > 同一支持范围（最新 `dsh-doc/references/dsh-version.md` 规范：`engines.dsh` 存在时由它单独判定）；
@@ -179,6 +189,8 @@ XingYuan-Dsh/
 │   ├── events.ts           # SessionEventMap 声明合并（纯类型导出，host/client 共用）
 │   ├── session-log-repair.ts # 会话日志自愈：为历史 xingyuan/* 事件补 ignorable 标记（激活期，见 §5.6）
 │   ├── consistency-sweep.ts # 启动一致性清扫：孤儿打卡/任务/悬挂微行动的级联补救（integrity.test.ts 锁定）
+│   ├── backup-format.ts    # 备份格式/常量/类型（host/client 共用，纯模块零 node 依赖，见 §5.12）
+│   ├── backup.ts           # 数据备份服务：严格校验、快照队列、失败回滚、轮转与路径安全（§5.12）
 │   ├── types.ts            # 包根类型再导出（domain 记录 + events 事件类型；./types 子路径单一产物）
 │   ├── routes/             # /xingyuan/* HTTP 面（index/api/config/errors/pages-html）
 │   └── preset/             # ↓ 只挂在 preset 层 ↓
@@ -194,7 +206,9 @@ XingYuan-Dsh/
 │   ├── view-state.ts       # 视图页跨标签切换的状态快照（搜索词/月份偏移/展开集合）
 │   ├── tab-visibility.ts   # 标签页显隐控制器（设置 × 会话预设动态注册，见 §5.11）
 │   ├── tab-hint.ts         # 今日页非星愿提示行快照 store（控制器写、今日页订阅）
-│   ├── pages/              # today/wishes/tasks/calendar/growth/memory/detail/quick-create/...
+│   ├── backup-io.ts        # 客户端备份文件纯预检（blob 文件名/信封解析，可单测）
+│   ├── backup-undo.ts      # 页面删除后的撤销 toast（调用 backup-restore → 重载）
+│   ├── pages/              # today/wishes/tasks/calendar/growth/memory/detail/quick-create/backup-card/...
 │   ├── ui.ts / styles.ts   # 应用内对话框、toast、主题样式
 │   └── i18n.ts             # 中英双语字典
 ├── debug/                  # 视觉验证 mock 生成器（gen-mock.ts，用真实 STYLE_TEXT 产深/浅两主题静态页；见 §5.10）
@@ -660,13 +674,14 @@ wish-guide/task-guide/memory-guide/config-guide/chart-guide/reminder-guide(110�
 `.volatile()` 的字段**。宿主 `settings.describe()` 按**行 id** 把它们投影成表单
 （非 volatile 字段根本不进表单），client 侧经 `ctx.configForms.get(行 id)` 读写。
 
-设置整页由 client 半侧注册，页内五张面板卡的数据来源分两类：
+设置整页由 client 半侧注册，页内六张面板卡的数据来源分三类：
 
 | 分节 | 数据源 | 位置 |
 |---|---|---|
 | 教练风格 / 昵称与画像 | 星愿数据库 global 单例，经 `/xingyuan/api/profile` | — |
 | 写操作确认 / 对话偏好（记忆注入上限 / 确认卡语言） | 主行 `xy-bundle` 的 volatile 字段 | 字段表 `src/pref-settings.ts` |
 | 标签页显示 | 同上（同一张表单的另两个字段） | 字段表 `src/ui-settings.ts` |
+| 数据与备份（导出 / 立即快照 / 导入 / 恢复快照列表） | 备份 HTTP 动作，读写自身领域 + 可恢复偏好子集 | `src/client/pages/backup-card.ts` + `src/backup.ts`（§5.12） |
 
 - **偏好为什么挂 bundle 主行而不是 preset 层（结论未变，理由换了形态）**：设置整页常驻
   可见，而 preset 挂载是**懒加载**的——重启后、开过星愿会话之前那一层并不存在。旧模型靠
@@ -720,11 +735,15 @@ wish-guide/task-guide/memory-guide/config-guide/chart-guide/reminder-guide(110�
   memories / task-detail / categories
 - POST 动作：checkin / cancel-checkin / claim / profile / memory-add / memory-delete /
   memory-clear / create-wish / create-task / delete-task / delete-wish /
-  category-rename / category-color
+  category-rename / category-color / **backup-list / backup-create / backup-export /
+  backup-restore / backup-import（0.7.0 数据与备份，用户专属，不是模型工具）**
 
 错误协议：`HttpError` 按状态码直出；`ActionError` 返回 400 携带 `error/code/params`
-（code 供客户端本地化）；其余 Error 按 400 返回领域校验消息，带稳定 code 的领域错误
-原样透传。请求体上限 64KB。
+（code 供客户端本地化）；`BackupError` 按自带 status（400/404/413/500）透传
+`{error, code}`；其余 Error 按 400 返回领域校验消息，带稳定 code 的领域错误
+原样透传。请求体上限 64KB，唯一例外是 `/api/action/backup-import` 放宽到
+`BACKUP_MAX_BYTES + 1MB = 65MB`（外层 `{backup}` 包装余量；`backup-export` 导出的
+文档大小上限同为 64MB，保证导得出＝导得回）。
 
 **跨站写闸门（0.6.5 加固）**：所有 `POST /xingyuan/api/action/*` 必须带自定义头
 `x-xingyuan-write: 1`，缺失即 403 + code `write_gate_required`（**先于请求体解析**，
@@ -888,6 +907,8 @@ Client 包**（practices.md 的头号禁令；`dsh.client.inject` 条目是官�
   宿主没接受就报 `pref_write_rejected`，绝不允许「说改好了而实际没改」。
   `confirmWrites`/`confirmOps` **刻意不进工具参数**——同一文档明写「授予或确认权限的
   动作保持用户专属」，放宽安全策略只能由本人在设置页改（该边界由测试锁住）。
+  0.7.0 新增的 5 个数据备份动作（`backup-*`）同样按「文件访问/整库覆盖/安全策略」边界
+  明确用户专属，不提供模型工具（§5.12）。
 - 新技能 `agent-experience/SKILL.md`（模型面内容纪律：描述行为而非实现、每条事实只说一次、
   参数规则挂在该参数上、改完量首轮 prompt token）。本包 49 个工具描述里重复的「ID 取列表
   真实值」纪律与内部机制注记属被点名对象——属可选瘦身，不影响兼容性，记此备查。
@@ -952,6 +973,62 @@ Client 包**（practices.md 的头号禁令；`dsh.client.inject` 条目是官�
 - **不受门控**：5 类对话卡片（非星愿会话无 xingyuan/* 事件天然惰性）、设置页本体
   （控制中心永远可达）、直开 URL `/xingyuan/*`（独立页面）。
 - 测试：`test/tab-policy.test.ts` 对拍策略全分支（三态 × 会话 × 勾选 × 脏值）。
+
+### 5.12 数据备份与恢复（0.7.0「数据可恢复」MVP）
+
+**问题与边界**：删除任务/愿望会级联删除打卡记录，成长指标从 checkins 重放重算——
+不恢复的话，删除已完成任务会让累计打卡、经验、等级、连续与已达成统计一起回退；
+此前没有任何导出/导入/恢复入口。MVP 只解「不可逆数据损失」，不重构成长账本、不做云同步。
+
+- **模块分工**：`src/backup-format.ts` 是 host/client 共用的纯格式（`BACKUP_FORMAT_VERSION = 1`、
+  上限/原因码/类型）；`src/backup.ts` 是 host 服务（zod 严格校验 + 跨表引用校验、串行队列、
+  快照写/轮转/回滚）；`src/client/pages/backup-card.ts` 是设置页卡片（导出/立即快照/导入/恢复）；
+  `src/client/backup-io.ts` 只做文件名与信封预检；`src/client/backup-undo.ts` 是删除后的撤销 toast。
+- **备份文档**：`{format, formatVersion, createdAt, source, data:{global, tables:{wishes,tasks,checkins,memories}},
+  prefs}`。记录以数组保存、按稳定 id 排序；`prefs` 只含 `memoryInjectLimit/confirmLang/tabVisibilityMode/hiddenTabs`
+  四项可随备份恢复的偏好。**写操作确认策略（confirmWrites/confirmOps）刻意不进备份、不随导入恢复**——
+  它是本机安全策略，只能由用户本人在设置页修改（与 `update_xingyuan_settings` 不接收该字段同一原则）。
+  导出也走同一串行队列（不会读到恢复写到一半的撕裂数据）；导出前按导入上限自检，
+  浏览器下载用与服务端自检同口径的紧凑 JSON（pretty-print 会放大体积、导致 64MB 内导出的
+  文件无法导回）；备份/恢复**不是模型工具**，仅设置页用户操作。
+- **破坏性操作前快照（fail-closed）**：`XingyuanStore.runDestructive(reason, operation)` 是所有删除/清空/
+  重开微行动的统一入口（`start_micro_action` 在已完成拆解上重新规划属覆盖旧计划，同样经它拍快照；
+  首次开始无旧数据可丢不拍空快照）；bundle 入口把它接到 `BackupService.runDestructive`（与恢复共用一条串行队列）：
+  先写快照，**快照写入失败即拒绝操作**；返回 `{result, snapshotId}`。默认单测桩直通不写文件。
+  cascade 公开入口 `removeTaskCompletely/removeTasksCompletely/removeWishCompletely/removeWishesCompletely`
+  返回含 `snapshotId` 的回执；批量删除整批只拍一份快照；`removeOrphanTask` 仅供启动清扫（不拍快照）。
+  `deleteMemory/clearMemories` 同理返回回执对象。页面动作响应带 `snapshotId`，UI 用带「撤销」按钮的
+  toast 调 `backup-restore` 整库回滚并重载；对话工具的确认/回包文案如实说明「删除前自动创建本地快照，
+  可在 设置 → 星愿 → 数据与备份 恢复」。
+- **快照文件**：位于 `$DSH_HOME/xingyuan/snapshots/`（可用主行 Config `backupDir` 覆盖），文件名
+  `snap-<UTC 紧凑时间>-<8 位随机>.json` 即 id；写入用临时文件 + rename，0600 权限；轮转保留
+  `backupKeep`（默认 20，夹取 1–200）。id 经白名单正则校验，杜绝路径穿越；列表跳过损坏/超限快照，
+  不拖垮 UI。
+- **导入/恢复（全量替换）**：先 schema + 语义校验（版本/未知字段严格拒绝——含 global/画像/
+  微行动步骤与每条记录内部所有层级，备份专用 `Strict*Schema` 由 domain.ts 的共享 shape 派生，
+  不改运行时领域校验；重复主键、任务/打卡/微行动跨表引用、键一致、非法日期、打卡键一致、
+  记录数上限），校验失败零写入；通过后先写一份 `pre-restore` 安全快照，
+  再写偏好（写后读回比对，不被宿主接受即失败）并全量替换四表 + global。任一步失败自动回滚到
+  恢复前数据与偏好（仅当读回偏好确实偏离恢复前值才回写）；回滚也失败才报 `restore_rollback_failed`。
+  global 落定经 `mutateGlobal` 串行队列，与前后的画像/颜色/微行动写互斥不丢更新。成功后页面整页
+  重载，避免其它标签页缓存出旧数据。恢复期间与导出/破坏性操作串行，不交错。
+- **HTTP**：5 个 POST 动作 `backup-list/create/export/restore/import`（走既有跨站写头闸门）；
+  `backup-import` 请求体上限 65MB，其余动作仍 64KB；`BackupError` 按自带 status 透传稳定 code，
+  client 在 `ERROR_KEY` 本地化。`backup-import` 请求体包裹 `{backup: BackupDocument}`。
+  导出/恢复/导入在客户端用 5 分钟等待上限（`BACKUP_REQUEST_TIMEOUT_MS`，普通动作仍 15 秒）。
+- **错误码**：`invalid_backup(400) / backup_not_found(404) / backup_too_large(413) /
+  backup_failed(500) / restore_failed(500) / restore_rollback_failed(500)`；`requireBackup` 缺省
+  返回 503 `backup_unavailable`（单测直接调 postApi 可缺省 backup）。客户端映射到 `err.*` 文案。
+- **设置页回归**：画像表单三输入与保存/教练风格按钮在 `profile === undefined`（加载中或加载失败）
+  时禁用；加载失败只显示本地化错误 + 重试，不能再用空草稿覆盖昵称/职业/兴趣。已用真实 Web 壳
+  验证失败态禁用、重试恢复、正常保存。
+- **验证**：`test/backup.test.ts`（导出/导入全等、单条/批量删除与记忆/微行动快照恢复、写入失败
+  拒绝删除/批量/清空/覆盖微行动、导出与破坏性操作串行、轮转、嵌套未知字段与微行动引用校验
+  拒绝零写入、路径安全、中途失败回滚、非破坏性写不拍快照）＋ `test/backup-integration.test.ts`
+  （真实 Loader + 真实 sqlite 文件 + 真实路由 handler：创建→打卡→导出→删除→恢复→清空→导入→
+  重挂主行后再读全等；缺写头 403）＋ client 纯函数与 routes-shell 增补；并已在临时 DSH_HOME
+  启动真实 `dsh --profile web` 用浏览器走通设置页导出/立即快照/恢复确认/导入（下载的紧凑 JSON
+  原样导回）/画像失败态与重试。
 
 ## 6. 工具清单（49 个）
 
@@ -1038,7 +1115,7 @@ wishProgress / wishAchievement / continuousCheckin / checkinTimeDistribution / w
 
 | 来源 | 字段（默认值） |
 |---|---|
-| bundle 主行 Config | rangeDefaultDays(7)、rangeMaxDays(31)、memoryListLimit(500)、repairSessionLogs(true) |
+| bundle 主行 Config | rangeDefaultDays(7)、rangeMaxDays(31)、memoryListLimit(500)、repairSessionLogs(true)、backupDir(''→`$DSH_HOME/xingyuan/snapshots`)、backupKeep(20，夹取 1–200) |
 | preset side Config（无 Web 设置界面，仅组合层可调） | batchWishLimit(50)、batchTaskLimit(100)、chartTrendDays(14)、chartDistributionDays(30)、chartMaxDays(90)、chartRankLimit(10)、chartRankMax(20) |
 | bundle 主行 `xy-bundle` 的 volatile 字段（Web 设置页「写操作确认」「对话偏好」「标签页显示」三卡） | confirmWrites(true)、confirmOps(六类目明细，默认=分层化前矩阵：创建/打卡/取消确认，领取/修改/记忆保存不确认)、memoryInjectLimit(40，5-200 整数，`step(1)` 让服务端也拒绝小数)、confirmLang('zh'，可选 zh/en)、tabVisibilityMode(follow)、hiddenTabs([])——字段表在 pref-settings.ts / ui-settings.ts，行 id 绑定见 §5.8，显隐语义见 §5.11。**对话侧可改的只有后四项**（`update_xingyuan_settings`，写后读回比对）；confirmWrites/confirmOps 属放宽安全策略，保持设置页用户专属 |
 
@@ -1059,6 +1136,10 @@ pnpm test      # vitest run
 
 - **loader 级组合启动**：真实 cordis Loader 加载完整组合，断言工具注册、落库与回包
   （产品可见插件的门禁要求，手动 ctx.plugin() 不算数）；每个注册贡献附带 dispose 断言。
+- **备份/恢复回归**：`backup.test.ts`（服务层闭环）+ `backup-integration.test.ts`
+  （真实 Loader + 真实 sqlite 文件 + 真实 HTTP handler：导出/删除/恢复/导入/重挂一致、写闸门）；
+  `routes-shell.test.ts` 覆盖超过 64KB 的导入请求体能进入动作面（导入专属上限生效）与 `BackupError` 状态码透传；
+  `client-pages.test.ts` 覆盖导出文件名与信封预检。
 - **机会日对拍**：daily/weekly/monthly/deadline、月末钳制、乱序补卡等边界用例。
 - **包装完整性门禁**：package.json exports 子路径与 dsh.bundle.patch 声明的每个目标
   文件必须存在于 lib/ 产物（`package-exports.test.ts`；./routes 曾指向不存在的
@@ -1096,8 +1177,10 @@ pnpm test      # vitest run
   且**先于请求体解析**；头名三处字面量一致（服务端常量 ↔ GUI `api.ts` ↔ 备用页 `pages-html.ts`）。
 - **页面/对话同权门禁**（`tools.test.ts` 的「页面动作的工具面补齐」组 +
   `write-guards.test.ts` 的「分类颜色覆盖收口」组）：官方 `user-actions.md` 要求 UI 能做的
-  数据与配置操作对 agent 同样开放——13 个页面动作逐个要么有等价工具，要么有「用户专属」的
+  数据与配置操作对 agent 同样开放——原 13 个页面动作逐个要么有等价工具，要么有「用户专属」的
   明确理由（`update_xingyuan_settings` 的参数里出现 `confirmWrites`/`confirmOps` 即红）；
+  0.7.0 的 5 个 `backup-*` 动作为明确用户专属（用户本人选文件/确认整库替换、涉及安全策略），
+  不进入工具面；
   同时锁住「校验先于确认」「拒绝即不落盘」「写后读回比对」三条，防止工具说改好了而实际没改。
 - **preset 注册门禁**（`preset-declaration.test.ts`）：按 YAML 解析真实 `cordis.patch.yml`
   取 `preset-xingyuan` 声明行（`!!js` 读成宿主同形状的表达式包、不求值），再把它的 config
@@ -1207,6 +1290,21 @@ npm provenance 开启）。
   模型的引导口径是补一个任务来承载完成过程（或删除重建）。已评估过为 update_wish
   增加 achieved 标记的方案，涉及领域字段/工具/路由/卡片/成长统计多处联动，留待
   真实需求出现再立项，勿当缺陷报。
+- **0.7.0 数据可恢复是快照级，不是成长账本级**：删除仍按原语义移除打卡记录，因此
+  不恢复时成长/连续仍会随删除回退；MVP 提供「删除前自动快照 + 撤销 toast + 设置页
+  恢复/导出导入」兜底。把经验/成就独立成追加式账本属后续迭代，不在本 MVP。
+  恢复/导入是**全量替换**：恢复前自动拍 `pre-restore` 快照，但恢复会覆盖恢复后的
+  其它新数据（确认弹窗 + 自动安全快照给出退回路径）；不提供逐条合并。
+- **备份文件含个人敏感数据**：导出 JSON 含愿望、打卡、记忆与画像，需用户自行妥善保管；
+  加密导出/跨设备同步不在 MVP。快照目录默认 `~/.dsh/xingyuan/snapshots/`，
+  保留份数默认 20（`backupKeep`，1–200），本地磁盘占用随份数有界。
+- **备份/恢复是用户专属设置页能力**：不暴露模型工具；写操作确认策略不随备份/导入
+  恢复（只在本机设置页改）。不支持的备份版本由 `formatVersion` 显式拒绝而非猜测兼容。
+- **备份/恢复不是跨表事务**：恢复与导出/破坏性操作经同一队列串行，global 写经
+  `mutateGlobal` 串行；但底层存储域无多记录事务，极端情况下与其它标签页的普通表写
+  并发仍非快照隔离。设置页执行恢复/导入后会重载；成功后请勿在其它标签页继续旧写操作。
+  客户端对导出/恢复/导入等待上限为 5 分钟，极端超大备份超时后服务端可能仍会完成，
+  请刷新设置页确认结果（不以超时提示单独判定未生效）。
 - 页面不承载通用编辑：愿望/任务的改名、改周期、改画像走对话（chat-first）；页面侧
   唯一的编辑动作是过期任务详情内的「延长截止日」复活闭环（/api/action/update-task）。
   扩页面编辑面前先推翻这条记录。
@@ -1257,8 +1355,11 @@ npm provenance 开启）。
   跳过），但 **false 不区分「校验拒绝」与「被后继写取代」**，两者都给同一条提示。
 - **用户偏好不在 `~/.dsh/xingyuan/` 里**：0.1.7 起偏好存 profile 补丁文档
   （`~/.dsh/profiles/<profile>/cordis.patch.yml` 的 `xy-bundle` 行 config），
-  `~/.dsh/settings.yaml` 已被宿主弃用并改名 `settings.yaml.imported`。故「备份即拷贝
-  `~/.dsh/xingyuan/`」只覆盖**业务数据**，不含偏好；换机要恢复偏好需另拷 profile。
+  `~/.dsh/settings.yaml` 已被宿主弃用并改名 `settings.yaml.imported`。故手动拷贝
+  `~/.dsh/xingyuan/` 只覆盖**业务数据 + 本地快照**，不含偏好；0.7.0 起设置页
+  **导出数据文件**会额外带上可恢复偏好子集（memoryInjectLimit/confirmLang/
+  tabVisibilityMode/hiddenTabs），但不含安全策略 confirmWrites/confirmOps；
+  换机若要完整恢复确认策略，仍需迁移 profile 补丁中对应字段。
 - **0.1.7 升级重置了所有星愿偏好**：宿主的 legacy import 只认「有对应 Loader 行」的节，
   旧的 `xingyuan-pref` / `xingyuan-ui` 两节因无行而被拒（`No configurable plugin entry`），
   用户自定义值留在 `settings.yaml.imported` 里成为死数据。有意接受重置（2026-09-23 决策），

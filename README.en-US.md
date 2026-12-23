@@ -18,6 +18,7 @@ XingYuan is a wish and habit-building plugin for DeepSeek Harness, delivered as 
 - **Session views**: Today / Wishes / Tasks / Calendar / Growth / Memory tabs; buttons call action endpoints directly. Shown only in XingYuan-preset sessions by default and configurable in Settings
 - **Memory & charts**: memories injected into context (limit configurable) with CRUD; 15 chart types rendered as cards
 - **UI/chat parity**: page actions and chat tools share the same business layer and produce consistent results
+- **Data & backup**: export/import full backups from Settings; automatic local snapshots before deleting tasks/wishes or deleting/clearing memories, restorable from Settings or the post-delete Undo toast (a failed snapshot refuses the delete)
 - **Theme**: follows the app's light/dark mode
 
 Tools are mounted only in sessions using the XingYuan preset and do not affect other sessions.
@@ -35,9 +36,16 @@ After starting the Web GUI, select "星愿" (XingYuan) in the agent picker. Read
 ## Data & Backup
 
 - Business data: `~/.dsh/xingyuan/xingyuan.sqlite`
+- Local snapshots: `~/.dsh/xingyuan/snapshots/` (the filename is the snapshot ID)
 - Preferences: this plugin's row in `~/.dsh/profiles/<profile>/cordis.patch.yml`
 
-Uninstalling or upgrading the plugin preserves both. Copy these two locations to back them up.
+Uninstalling or upgrading the plugin preserves both. For day-to-day backups use **Settings → XingYuan → Data & backup**:
+
+- **Export data file**: downloads a complete JSON backup with wishes, tasks, check-ins, micro-steps, memories, profile and some preferences;
+- **Import file / Restore snapshot**: automatically snapshots the current data first, validates, then replaces all data; failures roll back automatically; the page reloads on success;
+- Deleting tasks/wishes, batch deletes, deleting or clearing memories, and restarting a micro-action (including replacing a completed plan with a new one) create a local snapshot first; the latest 20 are kept by default. If a snapshot cannot be written, the destructive operation is refused;
+- Write-confirmation policy (`confirmWrites` / `confirmOps`) is local security policy and is deliberately excluded from backups and restores; only the user can change it in Settings;
+- Backup/restore is a user-only Settings capability and is not exposed as a model tool.
 
 ## Settings (Web GUI → Settings → XingYuan)
 
@@ -49,6 +57,7 @@ Uninstalling or upgrading the plugin preserves both. Copy these two locations to
 | Memory injection limit | Number of memories injected per turn |
 | Tab visibility | Follow session / always show / always hide, with per-tab toggles; defaults to follow session |
 | Confirm card language | Chinese / English, defaults to Chinese |
+| Data & backup | Export/import backups, list local snapshots and restore; current data is backed up automatically before restoring |
 
 Memory injection limit, tab visibility, and confirm card language can also be adjusted in chat; write confirmation can only be changed in Settings.
 

@@ -3,10 +3,11 @@ import { createElement, useCallback, useEffect, useRef, useState, type ReactElem
 import { getJson, postAction, ActionError } from '../api.js'
 import { useXyT, t as translate } from '../i18n.js'
 import { localYmd, softConfirm, softConfirmDanger, useActionGuard, usePageData, useScrollTopOnMount, useStableScrollbar } from '../hooks.js'
-import { NoPresetHint, PageEmpty, PageError, PageSkeleton, StaleBanner, toast, IconEdit, IconTrash, focusPageTitle } from '../ui.js'
+import { NoPresetHint, PageEmpty, PageError, PageSkeleton, StaleBanner, IconEdit, IconTrash, focusPageTitle } from '../ui.js'
 import { getViewState, setViewState } from '../view-state.js'
 import { formatMediumDate } from './format.js'
 import type { MemoriesPayload, MemoryItem } from './types.js'
+import { showDeletionToast, snapshotIdOf } from '../backup-undo.js'
 
 const MEMORY_CATEGORY_KEYS = ['memory.cat.personal', 'memory.cat.preference', 'memory.cat.habit', 'memory.cat.event', 'memory.cat.other'] as const
 const MEMORY_CATEGORY_IDS = ['personal', 'preference', 'habit', 'event', 'other'] as const
@@ -220,12 +221,14 @@ export function MemoryPage(): ReactElement {
       // 会让下一次保存以 overwrite:true 静默重建这条已删除记录（无确认、无感知）。
       // 复位挂在成功分支——删除失败时草稿照常保留。行销毁焦点落空，交给页面标题
       const wasEditing = editingKey === m.key
-      guard(() => postAction('memory-delete', { key: m.key }).then(() =>
-        refreshAll().then(() => {
-          flash(t('memory.deletedOne', { key: m.key }))
+      guard(() => postAction('memory-delete', { key: m.key }).then((payload) => {
+        const snapshotId = snapshotIdOf(payload)
+        return refreshAll().then(() => {
+          showDeletionToast(t('memory.deletedOne', { key: m.key }), snapshotId)
           if (wasEditing) resetForm()
           focusPageTitle()
-        })))
+        })
+      }))
     })
   }
 
@@ -234,12 +237,14 @@ export function MemoryPage(): ReactElement {
     // 清空后任何编辑态都失去载体（同 removeOne 的复活风险），成功后一并复位
     void softConfirmDanger(t('memory.confirmClear', { total: data.total })).then((ok) => {
       if (!ok) return
-      guard(() => postAction('memory-clear', {}).then(() =>
-        refreshAll().then(() => {
-          flash(t('memory.clearedAll'))
+      guard(() => postAction('memory-clear', {}).then((payload) => {
+        const snapshotId = snapshotIdOf(payload)
+        return refreshAll().then(() => {
+          showDeletionToast(t('memory.clearedAll'), snapshotId)
           resetForm()
           focusPageTitle()
-        })))
+        })
+      }))
     })
   }
 

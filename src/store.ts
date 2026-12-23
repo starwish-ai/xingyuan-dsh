@@ -804,16 +804,49 @@ export async function saveMemory(store: XingyuanStore, key: string, value: strin
   await store.domain.table('memories').put(key, { key, value, category, importance, createdAt: Date.now() })
 }
 
-/** 删除单条记忆（工具面与路由面唯一写路径；未来若加派生事实只需改此处）。 */
-export async function deleteMemory(store: XingyuanStore, key: string): Promise<boolean> {
-  return store.domain.table('memories').delete(key)
+/** 单条记忆删除回执：是否删除 + 删除前自动快照 id（未接备份服务时无）。 */
+export interface DeleteMemoryResult {
+  readonly removed: boolean
+  readonly snapshotId?: string
 }
 
-/** 清空全部记忆（同上收口）。 */
-export async function clearMemories(store: XingyuanStore): Promise<number> {
-  const keys = [...store.domain.table('memories').entries()].map(([key]) => key)
-  for (const key of keys) await store.domain.table('memories').delete(key)
-  return keys.length
+/** 清空全部记忆回执。 */
+export interface ClearMemoriesResult {
+  readonly count: number
+  readonly snapshotId?: string
+}
+
+/**
+ * 删除单条记忆（工具面与路由面唯一写路径；未来若加派生事实只需改此处）。
+ * 删除前经 runDestructive 自动快照；记忆不存在时直接返回，不拍空快照。
+ */
+export async function deleteMemory(store: XingyuanStore, key: string): Promise<DeleteMemoryResult> {
+  if (store.domain.table('memories').get(key) === undefined) return { removed: false }
+  const { result, snapshotId } = await store.runDestructive(
+    { code: 'delete-memory', detail: key },
+    () => store.domain.table('memories').delete(key),
+  )
+  return { removed: result, ...(snapshotId !== undefined ? { snapshotId } : {}) }
+}
+
+/**
+ * 清空全部记忆（同上收口）。整次清空只拍一份快照；空库返回 0 且不拍快照。
+ */
+export async function clearMemories(store: XingyuanStore): Promise<ClearMemoriesResult> {
+  if ([...store.domain.table('memories').entries()].length === 0) return { count: 0 }
+  const { result, snapshotId } = await store.runDestructive(
+    { code: 'clear-memories' },
+    async () => {
+      let removed = 0
+      // 队列内取当前全部键：等待快照期间新增的记忆同样属于「清空全部」
+      const keys = [...store.domain.table('memories').entries()].map(([key]) => key)
+      for (const key of keys) {
+        if (await store.domain.table('memories').delete(key)) removed += 1
+      }
+      return removed
+    },
+  )
+  return { count: result, ...(snapshotId !== undefined ? { snapshotId } : {}) }
 }
 
 export function searchMemories(store: XingyuanStore, keyword: string): MemoryRecord[] {

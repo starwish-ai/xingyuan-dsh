@@ -24,6 +24,7 @@ function memoryStore(): XingyuanStore {
     ...memoryPrefs(),
     newId: () => 'x',
     checkinKey: (t: string, d: string) => `${t}|${d}`,
+    runDestructive: async (_reason, operation) => ({ result: await operation() }),
   }
 }
 

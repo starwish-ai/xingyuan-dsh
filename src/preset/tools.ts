@@ -25,8 +25,8 @@ import type { ConfirmLang, ConfirmOp, PrefPatch } from '../pref-policy.js'
 import { TAB_IDS, TAB_VISIBILITY_MODES, type TabVisibilityMode } from '../tab-policy.js'
 import { buildChart, CHART_KEYS, type ChartKey, type ChartParams } from './charts.js'
 import { growthSummary } from '../growth.js'
-import { MICRO_STEPS_MAX, MICRO_STEPS_MIN, completeMicroStep, restartMicroAction, startMicroAction } from '../micro.js'
-import { removeTaskCompletely, removeWishCompletely } from '../cascade.js'
+import { MICRO_STEPS_MAX, MICRO_STEPS_MIN, completeMicroStep, getMicroAction, restartMicroAction, startMicroAction } from '../micro.js'
+import { removeTaskCompletely, removeTasksCompletely, removeWishCompletely, removeWishesCompletely } from '../cascade.js'
 import {
   allMemories,
   anchorOf,
@@ -330,7 +330,7 @@ function wishSettleNotes(store: XingyuanStore, agent: Agent | undefined, beforeM
  *   一律写成「开与关都成立」的措辞：绝不可断言会弹卡，否则关掉开关后模型会向用户
  *   宣称已弹出确认卡，而实际没有卡片。
  */
-const DELETE_NOTE = '删除不可恢复：会弹出系统确认卡片，直接调用等待确认结果即可，无需事先询问用户。'
+const DELETE_NOTE = '删除前会自动创建本地快照（可在「设置 → 星愿 → 数据与备份」恢复）；仍会弹出系统确认卡片，直接调用等待确认结果即可，无需事先询问用户。'
 const CREATE_NOTE = '无需事先询问用户，直接调用即可；结果返回前不要宣称已创建。若系统弹出确认卡片且用户在卡片上取消，则向用户说明并询问要调整的地方。'
 const CANCEL_CHECKIN_NOTE = '无需事先询问用户，直接调用即可；结果返回前不要宣称已取消。'
 
@@ -735,15 +735,16 @@ export function registerTools(ctx: Context & { xingyuan: XingyuanStore }, config
     async execute(args, exec) {
       const wish = requireWish(store, args.wishId)
       const approved = await confirmAction(ctx, exec, bi(
-        `确定删除愿望「${wish.title}」吗？其下所有任务、打卡记录与微行动拆解将一并删除，不可恢复。`,
-        `Delete wish “${wish.title}”? Its tasks, check-ins and micro-step plans will be removed too. This cannot be undone.`,
+        `确定删除愿望「${wish.title}」吗？其下所有任务、打卡记录与微行动拆解将一并删除；删除前会自动创建本地快照，之后可在「设置 → 星愿 → 数据与备份」恢复。`,
+        `Delete wish “${wish.title}”? Its tasks, check-ins and micro-step plans will be removed too. A local snapshot is created first and can be restored from Settings → Xingyuan → Data & backup.`,
       ))
       if (!approved) return '已取消删除。'
-      const removedTasks = await removeWishCompletely(store, args.wishId)
+      const removed = await removeWishCompletely(store, args.wishId)
+      if (removed === undefined) return `愿望「${wish.title}」已不存在，无需删除。`
       // 级联删除同样补发任务事件：会话内任务卡同步转「已删除」，回放状态与库一致
-      for (const task of removedTasks) emitTask(store, exec.agent, 'deleted', task)
+      for (const task of removed.tasks) emitTask(store, exec.agent, 'deleted', task)
       emitWish(exec.agent, 'deleted', wish)
-      return `已删除愿望「${wish.title}」及 ${removedTasks.length} 个关联任务。`
+      return `已删除愿望「${wish.title}」及 ${removed.tasks.length} 个关联任务。${removed.snapshotId !== undefined ? '删除前已自动创建本地快照，可在「设置 → 星愿 → 数据与备份」恢复。' : ''}`
     },
   }))
 
@@ -760,28 +761,17 @@ export function registerTools(ctx: Context & { xingyuan: XingyuanStore }, config
       const titles: string[] = []
       for (const id of args.wishIds) titles.push(store.domain.table('wishes').get(id)?.title ?? id)
       const approved = await confirmAction(ctx, exec, bi(
-        `确定批量删除 ${titles.length} 个愿望吗？「${titles.join('」「')}」及其关联任务将被删除，不可恢复。`,
-        `Batch-delete ${titles.length} ${titles.length === 1 ? 'wish' : 'wishes'}? “${titles.join('”, “')}” and their tasks will be removed. This cannot be undone.`,
+        `确定批量删除 ${titles.length} 个愿望吗？「${titles.join('」「')}」及其关联任务将被删除；删除前会自动创建本地快照，之后可在「设置 → 星愿 → 数据与备份」恢复。`,
+        `Batch-delete ${titles.length} ${titles.length === 1 ? 'wish' : 'wishes'}? “${titles.join('”, “')}” and their tasks will be removed. A local snapshot is created first and can be restored from Settings → Xingyuan → Data & backup.`,
       ))
       if (!approved) return '已取消删除。'
-      let success = 0
-      const failed: string[] = []
-      const removedTasks: TaskRecord[] = []
-      const removedWishes: WishRecord[] = []
-      for (const id of args.wishIds) {
-        const wish = store.domain.table('wishes').get(id)
-        if (wish === undefined) {
-          failed.push(id)
-          continue
-        }
-        removedTasks.push(...await removeWishCompletely(store, id))
-        removedWishes.push(wish)
-        success++
-      }
+      const result = await removeWishesCompletely(store, args.wishIds)
+      const success = result.removedWishes.length
+      const { failed, removedTasks, removedWishes } = result
       // 与单个删除同口径：级联任务卡先转「已删除」，再定格愿望删除事实
       for (const task of removedTasks) emitTask(store, exec.agent, 'deleted', task)
       for (const wish of removedWishes) emitWish(exec.agent, 'deleted', wish)
-      return `批量删除完成：成功 ${success} 个愿望、${removedTasks.length} 个任务${failed.length > 0 ? `；失败 ${failed.length} 个（不存在：${failed.join('、')}）` : ''}。`
+      return `批量删除完成：成功 ${success} 个愿望、${removedTasks.length} 个任务${failed.length > 0 ? `；失败 ${failed.length} 个（不存在：${failed.join('、')}）` : ''}。${result.snapshotId !== undefined ? '删除前已自动创建本地快照，可在「设置 → 星愿 → 数据与备份」恢复。' : ''}`
     },
   }))
 
@@ -1111,15 +1101,16 @@ export function registerTools(ctx: Context & { xingyuan: XingyuanStore }, config
       const wishBefore = wishViewBefore(store, task.wishId)
 
       const approved = await confirmAction(ctx, exec, bi(
-        `确定删除任务「${task.name}」吗？其打卡记录与微行动拆解将一并删除，不可恢复。`,
-        `Delete task “${task.name}”? Its check-ins and micro-step plan will be removed too. This cannot be undone.`,
+        `确定删除任务「${task.name}」吗？其打卡记录与微行动拆解将一并删除；删除前会自动创建本地快照，之后可在「设置 → 星愿 → 数据与备份」恢复。`,
+        `Delete task “${task.name}”? Its check-ins and micro-step plan will be removed too. A local snapshot is created first and can be restored from Settings → Xingyuan → Data & backup.`,
       ))
       if (!approved) return '已取消删除。'
-      await removeTaskCompletely(store, task.taskId)
+      const removed = await removeTaskCompletely(store, task.taskId)
+      if (removed === undefined) return `任务「${task.name}」已不存在，无需删除。`
       emitTask(store, exec.agent, 'deleted', task)
       // 删除最后一个候选 = 收尾路径落地：达成翻转必须回包注明并同步愿望卡（settleHint 引导的闭环）
       const settle = wishSettleNote(store, exec.agent, task.wishId, wishBefore)
-      return `已删除任务「${task.name}」。${settle}如需重新添加，随时告诉我！`
+      return `已删除任务「${task.name}」。${removed.snapshotId !== undefined ? '删除前已自动创建本地快照，可在「设置 → 星愿 → 数据与备份」恢复。' : ''}${settle}如需重新添加，随时告诉我！`
     },
   }))
 
@@ -1136,27 +1127,21 @@ export function registerTools(ctx: Context & { xingyuan: XingyuanStore }, config
       const names: string[] = []
       for (const id of args.taskIds) names.push(store.domain.table('tasks').get(id)?.name ?? id)
       const approved = await confirmAction(ctx, exec, bi(
-        `确定批量删除 ${names.length} 个任务吗？「${names.join('」「')}」及其打卡记录将被删除，不可恢复。`,
-        `Batch-delete ${names.length} ${names.length === 1 ? 'task' : 'tasks'}? “${names.join('”, “')}” and their check-ins will be removed. This cannot be undone.`,
+        `确定批量删除 ${names.length} 个任务吗？「${names.join('」「')}」及其打卡记录将被删除；删除前会自动创建本地快照，之后可在「设置 → 星愿 → 数据与备份」恢复。`,
+        `Batch-delete ${names.length} ${names.length === 1 ? 'task' : 'tasks'}? “${names.join('”, “')}” and their check-ins will be removed. A local snapshot is created first and can be restored from Settings → Xingyuan → Data & backup.`,
       ))
       if (!approved) return '已取消删除。'
-      let success = 0
-      const failed: string[] = []
       // 预捕获受影响愿望的写入前视图（单遍索引去重），删除后逐一比对达成闸门翻转
       const wishBefore = wishViewsBefore(store, [...args.taskIds].map((id) => store.domain.table('tasks').get(id)?.wishId))
-      for (const id of args.taskIds) {
-        const task = store.domain.table('tasks').get(id)
-        if (task === undefined) {
-          failed.push(id)
-          continue
-        }
-        await removeTaskCompletely(store, id)
+      const result = await removeTasksCompletely(store, args.taskIds)
+      for (const task of result.removed) {
         emitTask(store, exec.agent, 'deleted', task)
-        success++
       }
+      const success = result.removed.length
+      const failed = result.failed
       const settles = wishSettleNotes(store, exec.agent, wishBefore)
       // 收尾行与汇总句分行（批量场景每行自带句读，粘连成「…。🎉 愿望…」病句——与 batch_create 同构）
-      return `批量删除完成：成功 ${success} 个${failed.length > 0 ? `，失败 ${failed.length} 个（不存在）` : ''}。${settles.length > 0 ? `\n${settles.join('\n')}` : ''}`
+      return `批量删除完成：成功 ${success} 个${failed.length > 0 ? `，失败 ${failed.length} 个（不存在）` : ''}。${result.snapshotId !== undefined ? '删除前已自动创建本地快照，可在「设置 → 星愿 → 数据与备份」恢复。' : ''}${settles.length > 0 ? `\n${settles.join('\n')}` : ''}`
     },
   }))
 
@@ -1381,12 +1366,13 @@ export function registerTools(ctx: Context & { xingyuan: XingyuanStore }, config
       const memory = store.domain.table('memories').get(args.key)
       if (memory === undefined) throw new ToolError(`未找到「${args.key}」，无法删除`)
       const approved = await confirmAction(ctx, exec, bi(
-        `确定删除信息「${args.key}：${memory.value}」吗？删除后不可恢复。`,
-        `Delete memory “${args.key}: ${memory.value}”? This cannot be undone.`,
+        `确定删除信息「${args.key}：${memory.value}」吗？删除前会自动创建本地快照，之后可在「设置 → 星愿 → 数据与备份」恢复。`,
+        `Delete memory “${args.key}: ${memory.value}”? A local snapshot is created first and can be restored from Settings → Xingyuan → Data & backup.`,
       ))
       if (!approved) return '已取消删除。'
-      await deleteMemory(store, args.key)
-      return `已删除：「${args.key}」`
+      const removed = await deleteMemory(store, args.key)
+      if (!removed.removed) return `「${args.key}」已不存在，无需删除。`
+      return `已删除：「${args.key}」${removed.snapshotId !== undefined ? '（删除前已自动创建本地快照，可在「设置 → 星愿 → 数据与备份」恢复）' : ''}`
     },
   }))
 
@@ -1401,12 +1387,12 @@ export function registerTools(ctx: Context & { xingyuan: XingyuanStore }, config
       if (count === 0) return '当前没有已保存的信息，无需清空。'
       // 删除类目为锁定项：不受 confirmWrites / confirmOps 影响，始终确认（ADR-0001）
       const approved = await confirmAction(ctx, exec, bi(
-        `确定清空全部 ${count} 条已保存的信息吗？清空后不可恢复，之后我只能重新认识你。`,
-        `Clear all ${count} saved memories? This cannot be undone — I'll have to learn about you again.`,
+        `确定清空全部 ${count} 条已保存的信息吗？清空前会自动创建本地快照（可在「设置 → 星愿 → 数据与备份」恢复），之后我只能重新认识你。`,
+        `Clear all ${count} saved memories? A local snapshot is created first and can be restored from Settings → Xingyuan → Data & backup — after that I'll have to learn about you again.`,
       ))
       if (!approved) return '已取消清空。'
       const cleared = await clearMemories(store)
-      return `已清空 ${cleared} 条信息。`
+      return `已清空 ${cleared.count} 条信息。${cleared.snapshotId !== undefined ? '清空前已自动创建本地快照，可在「设置 → 星愿 → 数据与备份」恢复。' : ''}`
     },
   }))
 
@@ -1763,13 +1749,18 @@ export function registerTools(ctx: Context & { xingyuan: XingyuanStore }, config
     timeoutMs: 600_000,
     async execute(args, exec) {
       const task = requireTask(store, args.taskId)
-
+      if (getMicroAction(store, task.taskId) === undefined) {
+        return `「${task.name}」本来就没有微行动拆解，直接用 start_micro_action 开始即可。`
+      }
       const approved = await confirmAction(ctx, exec, bi(
-        `确定清除「${task.name}」现有的微行动拆解吗？清除后需重新拆解。`,
-        `Clear the existing micro-step plan of “${task.name}”? You will need to break it down again.`,
+        `确定清除「${task.name}」现有的微行动拆解吗？清除前会自动创建本地快照（可在「设置 → 星愿 → 数据与备份」恢复），清除后需重新拆解。`,
+        `Clear the existing micro-step plan of “${task.name}”? A local snapshot is created first (restorable from Settings → Xingyuan → Data & backup); you will need to break it down again.`,
       ))
       if (!approved) return '已取消，现有拆解保持不变。'
-      const existed = await restartMicroAction(store, task.taskId)
+      const { result: existed } = await store.runDestructive(
+        { code: 'restart-micro', detail: task.name },
+        () => restartMicroAction(store, task.taskId),
+      )
       if (!existed) return `「${task.name}」本来就没有微行动拆解，直接用 start_micro_action 开始即可。`
       emitMicro(exec.agent, { op: 'restarted', taskId: task.taskId, taskName: task.name, steps: [], currentStepNumber: null })
       return `已清除「${task.name}」的微行动拆解。告诉我你的想法，我重新帮你拆。`

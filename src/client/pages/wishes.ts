@@ -4,7 +4,8 @@ import { postAction } from '../api.js'
 import { useXyT } from '../i18n.js'
 import { softConfirmDanger, useActionGuard, usePageData, useScrollTopOnMount, useStableScrollbar } from '../hooks.js'
 import { getViewState, setViewState } from '../view-state.js'
-import { NoPresetHint, PageEmpty, PageError, PageSkeleton, StaleBanner, toast, IconTrash, IconChevronDown, focusPageTitle } from '../ui.js'
+import { NoPresetHint, PageEmpty, PageError, PageSkeleton, StaleBanner, IconTrash, IconChevronDown, focusPageTitle } from '../ui.js'
+import { showDeletionToast, snapshotIdOf } from '../backup-undo.js'
 import { categoryVars } from '../../category-color.js'
 import { TaskLine } from './task-line.js'
 import { formatMediumDate } from './format.js'
@@ -60,8 +61,9 @@ export function WishesPage(): ReactElement {
   const removeWish = (wish: ApiWish): void => {
     void softConfirmDanger(t('confirm.deleteWish', { name: wish.title })).then((ok) => {
       if (!ok) return
-      deleteGuard(() => postAction('delete-wish', { wishId: wish.wishId }).then(() => {
-        toast(t('toast.deleted', { name: wish.title }), 'ok')
+      deleteGuard(() => postAction('delete-wish', { wishId: wish.wishId }).then((payload) => {
+        const snapshotId = snapshotIdOf(payload)
+        showDeletionToast(t(snapshotId !== undefined ? 'toast.deletedUndoable' : 'toast.deleted', { name: wish.title }), snapshotId)
         return page.reload().then(() => { focusPageTitle() })
       }))
     })

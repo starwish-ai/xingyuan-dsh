@@ -9,6 +9,7 @@ import { getJson, postAction } from '../api.js'
 import { useXyT, t as translate, activeLocale, type XyT } from '../i18n.js'
 import { localYmd, softConfirm, softConfirmDanger, useActionGuard } from '../hooks.js'
 import { focusPageTitle, toast } from '../ui.js'
+import { showDeletionToast, snapshotIdOf } from '../backup-undo.js'
 import { dateSuffix, formatShortDate } from './format.js'
 import type { ApiTask } from './types.js'
 
@@ -133,13 +134,14 @@ export function TaskDetailPanel(props: { taskId: string; today?: string; onChang
   }
   useEffect(load, [props.taskId])
 
-  const act = (action: string, body: Record<string, unknown>, doneText: () => string): void => {
+  const act = (action: string, body: Record<string, unknown>, doneText: (payload: Record<string, unknown>) => string): void => {
     // 删除任务成功后详情必然 404：跳过回取，仅回调上层刷新移除该行——
     // 否则父列表 reload 完成前会闪现「加载失败 + 对死任务的重试」。
     // 行移除后焦点会落空（触发按钮随行销毁），刷新完成后把焦点交给页面标题兜底
     const skipDetailRefetch = action === 'delete-task'
-    guard(() => postAction(action, body).then(() => {
-      toast(doneText(), 'ok')
+    guard(() => postAction(action, body).then((payload) => {
+      const snapshotId = snapshotIdOf(payload)
+      showDeletionToast(doneText(payload), snapshotId)
       if (skipDetailRefetch) {
         return Promise.resolve(props.onChanged()).then(() => { focusPageTitle() })
       }
@@ -277,7 +279,8 @@ export function TaskDetailPanel(props: { taskId: string; today?: string; onChang
     'aria-label': `${t('common.delete')} · ${task.name}`,
     onClick: () => {
       void softConfirmDanger(translate('confirm.deleteTask', { name: task.name })).then((ok) => {
-        if (ok) act('delete-task', { taskId: task.taskId }, () => translate('toast.deleted', { name: task.name }))
+        if (ok) act('delete-task', { taskId: task.taskId }, (payload) =>
+          translate(snapshotIdOf(payload) !== undefined ? 'toast.deletedUndoable' : 'toast.deleted', { name: task.name }))
       })
     },
   }, t('common.delete')))

@@ -40,10 +40,13 @@ import { getMicroAction } from '../micro.js'
 import { removeTaskCompletely, removeWishCompletely } from '../cascade.js'
 import { ActionError, HttpError } from './errors.js'
 import type { RoutesConfig } from './config.js'
+import type { BackupService } from '../backup.js'
 
 export interface ApiDeps {
   readonly store: XingyuanStore
   readonly config: RoutesConfig
+  /** 数据备份服务（bundle 入口接线；单测可缺省，此时备份动作返回 503）。 */
+  readonly backup?: BackupService
 }
 
 export interface JsonBody { readonly [key: string]: unknown }
@@ -170,9 +173,37 @@ export async function postApi(deps: ApiDeps, path: string, body: JsonBody): Prom
       return actionCategoryRename(deps, body)
     case '/api/action/category-color':
       return actionCategoryColor(deps, body)
+    // ===== 数据与备份（MVP：导出/本地快照/恢复）=====
+    case '/api/action/backup-list':
+      return requireBackup(deps).listSnapshots()
+    case '/api/action/backup-create': {
+      const snapshot = await requireBackup(deps).createManualSnapshot()
+      return { ok: true, snapshot }
+    }
+    case '/api/action/backup-export': {
+      const backup = await requireBackup(deps).exportDocument()
+      return { ok: true, backup }
+    }
+    case '/api/action/backup-restore': {
+      requireFields(body, ['id'])
+      if (typeof body.id !== 'string') throw new ActionError('missing_field', '缺少必填字段：id', { field: 'id' })
+      const receipt = await requireBackup(deps).restoreSnapshot(body.id)
+      return { ok: true, ...receipt }
+    }
+    case '/api/action/backup-import': {
+      requireFields(body, ['backup'])
+      const receipt = await requireBackup(deps).importDocument(body.backup)
+      return { ok: true, ...receipt }
+    }
     default:
       throw new HttpError(404, '未找到请求的资源', 'not_found')
   }
+}
+
+/** 未接备份服务时响亮失败（生产主行必接线；直接调 postApi 的旧测试不受影响）。 */
+function requireBackup(deps: ApiDeps): BackupService {
+  if (deps.backup === undefined) throw new HttpError(503, '数据备份服务未就绪', 'backup_unavailable')
+  return deps.backup
 }
 
 // ===== 任务/愿望视图 =====
@@ -497,13 +528,13 @@ async function actionMemoryDelete(deps: ApiDeps, body: JsonBody): Promise<unknow
   requireFields(body, ['key'])
   const key = clampStr(body.key, 50)
   const removed = await deleteMemory(deps.store, key)
-  if (!removed) throw new ActionError('not_found', `未找到「${key}」`, { key })
-  return { ok: true, key }
+  if (!removed.removed) throw new ActionError('not_found', `未找到「${key}」`, { key })
+  return { ok: true, key, ...(removed.snapshotId !== undefined ? { snapshotId: removed.snapshotId } : {}) }
 }
 
 async function actionMemoryClear(deps: ApiDeps): Promise<unknown> {
-  const count = await clearMemories(deps.store)
-  return { ok: true, count }
+  const result = await clearMemories(deps.store)
+  return { ok: true, count: result.count, ...(result.snapshotId !== undefined ? { snapshotId: result.snapshotId } : {}) }
 }
 
 // ===== 快速新建 / 删除 =====
@@ -553,9 +584,14 @@ async function actionDeleteTask(deps: ApiDeps, body: JsonBody): Promise<unknown>
   requireFields(body, ['taskId'])
   const { store } = deps
   const taskId = String(body.taskId)
-  const task = await removeTaskCompletely(store, taskId)
-  if (task === undefined) throw new ActionError('not_found', `任务不存在：${taskId}`)
-  return { ok: true, taskId: task.taskId, name: task.name }
+  const removed = await removeTaskCompletely(store, taskId)
+  if (removed === undefined) throw new ActionError('not_found', `任务不存在：${taskId}`)
+  return {
+    ok: true,
+    taskId: removed.task.taskId,
+    name: removed.task.name,
+    ...(removed.snapshotId !== undefined ? { snapshotId: removed.snapshotId } : {}),
+  }
 }
 
 async function actionDeleteWish(deps: ApiDeps, body: JsonBody): Promise<unknown> {
@@ -565,8 +601,9 @@ async function actionDeleteWish(deps: ApiDeps, body: JsonBody): Promise<unknown>
   const wish = store.domain.table('wishes').get(wishId)
   if (wish === undefined) throw new ActionError('not_found', `愿望不存在：${wishId}`)
   // 子树级联清理（任务/打卡/微行动状态）；愿望本体已删，进度无需回写
-  await removeWishCompletely(store, wishId)
-  return { ok: true, wishId, title: wish.title }
+  const removed = await removeWishCompletely(store, wishId)
+  if (removed === undefined) throw new ActionError('not_found', `愿望不存在：${wishId}`)
+  return { ok: true, wishId, title: wish.title, ...(removed.snapshotId !== undefined ? { snapshotId: removed.snapshotId } : {}) }
 }
 
 /**

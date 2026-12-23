@@ -11,6 +11,7 @@ import { domainTable, defineDomain, type Domain, type DomainTableSpec, type KvTa
 import { z, type ZodType } from 'zod'
 import { TAB_VISIBILITY_DEFAULTS } from './tab-policy.js'
 import type { PrefPatch, PrefSettings, UiSettings } from './pref-policy.js'
+import type { DestructiveReason } from './backup-format.js'
 
 export const DOMAIN_VERSION = 1
 
@@ -60,22 +61,26 @@ export type Cycle = (typeof CYCLES)[number]
 
 
 /** 微行动步骤 schema（3-7 步，指令 ≤200 字）。 */
-const MicroStepSchema = z.object({
+const MicroStepShape = {
   stepNumber: z.number().int().min(1).max(7),
   instruction: z.string().min(1).max(200),
   rationale: z.string().max(300).optional(),
   completed: z.boolean(),
   skipped: z.boolean(),
-})
+}
+const MicroStepSchema = z.object(MicroStepShape)
+const StrictMicroStepSchema = z.strictObject(MicroStepShape)
+
+const ProfileShape = {
+  nickname: z.string().optional(),
+  occupation: z.string().optional(),
+  interests: z.array(z.string()).optional(),
+}
 
 /** 全局单例 schema：显式钉住输出类型，避免推断出 {} 联合。 */
 const GlobalSchema: z.ZodType<XingyuanGlobal> = z.object({
   coachStyle: z.enum(COACH_STYLES),
-  profile: z.object({
-    nickname: z.string().optional(),
-    occupation: z.string().optional(),
-    interests: z.array(z.string()).optional(),
-  }),
+  profile: z.object(ProfileShape),
   microActions: z.record(z.string(), z.object({
     taskId: z.string(),
     steps: z.array(MicroStepSchema).min(3).max(7),
@@ -84,6 +89,67 @@ const GlobalSchema: z.ZodType<XingyuanGlobal> = z.object({
   })).optional(),
   categoryColors: z.record(z.string(), z.string()).optional(),
 })
+
+/** 备份导入专用：global（含嵌套画像/微行动/步骤）严格拒绝未知字段，避免静默丢字段。 */
+export const StrictGlobalSchema: z.ZodType<XingyuanGlobal> = z.strictObject({
+  coachStyle: z.enum(COACH_STYLES),
+  profile: z.strictObject(ProfileShape),
+  microActions: z.record(z.string(), z.strictObject({
+    taskId: z.string(),
+    steps: z.array(StrictMicroStepSchema).min(3).max(7),
+    currentStepNumber: z.number().int().min(1).max(7).nullable(),
+    updatedAt: z.string(),
+  })).optional(),
+  categoryColors: z.record(z.string(), z.string()).optional(),
+})
+
+const WishShape = {
+  wishId: z.string(),
+  title: z.string().min(1).max(50),
+  description: z.string().max(500).optional(),
+  categoryName: z.string().min(2).max(6),
+  colorKey: z.string().optional(),
+  estimatedCompletionDate: z.string().optional(),
+  progress: z.number().int().min(0).max(100),
+  totalRequiredDays: z.number().int().min(0),
+  totalCompletedDays: z.number().int().min(0),
+  archived: z.boolean(),
+  createdAt: z.string(),
+}
+const TaskShape = {
+  taskId: z.string(),
+  wishId: z.string().optional(),
+  name: z.string().min(1).max(100),
+  hint: z.string().max(500).optional(),
+  dueDate: z.string().optional(),
+  checkInCycle: z.enum(CYCLES),
+  source: z.enum(['user', 'ai']),
+  status: z.enum(['pending', 'in_progress', 'closed']),
+  claimDate: z.string().optional(),
+  requiredDays: z.number().int().min(0),
+  completedDays: z.number().int().min(0),
+  closedReason: z.enum(['achieved', 'expired']).optional(),
+  createdAt: z.string(),
+}
+const CheckinShape = {
+  checkinId: z.string(),
+  taskId: z.string(),
+  date: z.string(),
+  checkedAt: z.string(),
+}
+const MemoryShape = {
+  key: z.string().min(2).max(50),
+  value: z.string().min(1).max(1000),
+  category: z.enum(['personal', 'preference', 'habit', 'event', 'other']),
+  importance: z.enum(['high', 'medium', 'low']),
+  createdAt: z.number(),
+}
+
+/** 备份导入专用：四张表的记录逐层严格，未知字段直接拒绝。 */
+export const StrictWishSchema = z.strictObject(WishShape)
+export const StrictTaskSchema = z.strictObject(TaskShape)
+export const StrictCheckinSchema = z.strictObject(CheckinShape)
+export const StrictMemorySchema = z.strictObject(MemoryShape)
 
 const INITIAL_GLOBAL: XingyuanGlobal = { coachStyle: 'gentle', profile: {} }
 export const xingyuanDomainSpec = defineDomain({
@@ -94,55 +160,10 @@ export const xingyuanDomainSpec = defineDomain({
     initial: INITIAL_GLOBAL,
   },
   tables: {
-    wishes: domainTable(
-      z.object({
-        wishId: z.string(),
-        title: z.string().min(1).max(50),
-        description: z.string().max(500).optional(),
-        categoryName: z.string().min(2).max(6),
-        colorKey: z.string().optional(),
-        estimatedCompletionDate: z.string().optional(),
-        progress: z.number().int().min(0).max(100),
-        totalRequiredDays: z.number().int().min(0),
-        totalCompletedDays: z.number().int().min(0),
-        archived: z.boolean(),
-        createdAt: z.string(),
-      }),
-    ),
-    tasks: domainTable(
-      z.object({
-        taskId: z.string(),
-        wishId: z.string().optional(),
-        name: z.string().min(1).max(100),
-        hint: z.string().max(500).optional(),
-        dueDate: z.string().optional(),
-        checkInCycle: z.enum(CYCLES),
-        source: z.enum(['user', 'ai']),
-        status: z.enum(['pending', 'in_progress', 'closed']),
-        claimDate: z.string().optional(),
-        requiredDays: z.number().int().min(0),
-        completedDays: z.number().int().min(0),
-        closedReason: z.enum(['achieved', 'expired']).optional(),
-        createdAt: z.string(),
-      }),
-    ),
-    checkins: domainTable(
-      z.object({
-        checkinId: z.string(),
-        taskId: z.string(),
-        date: z.string(),
-        checkedAt: z.string(),
-      }),
-    ),
-    memories: domainTable(
-      z.object({
-        key: z.string().min(2).max(50),
-        value: z.string().min(1).max(1000),
-        category: z.enum(['personal', 'preference', 'habit', 'event', 'other']),
-        importance: z.enum(['high', 'medium', 'low']),
-        createdAt: z.number(),
-      }),
-    ),
+    wishes: domainTable(z.object(WishShape)),
+    tasks: domainTable(z.object(TaskShape)),
+    checkins: domainTable(z.object(CheckinShape)),
+    memories: domainTable(z.object(MemoryShape)),
   },
 })
 
@@ -167,6 +188,12 @@ export interface XingyuanStore {
   setPrefs(patch: PrefPatch): Promise<void>
   newId(): string
   checkinKey(taskId: string, date: string): string
+  /**
+   * 破坏性操作（删除任务/愿望、删/清空记忆、重开微行动）统一入口：
+   * 生产接线在真正改动数据前先拍完整自动快照（失败即拒绝操作）；返回执行结果与快照 id。
+   * 默认实现直接执行（单测桩/未接备份服务），保证业务层调用形状不分裂。
+   */
+  runDestructive<T>(reason: DestructiveReason, operation: () => Promise<T>): Promise<{ result: T; snapshotId?: string }>
 }
 
 declare module '@deepseek-ai/cordis' {
@@ -280,6 +307,7 @@ export function makeXingyuanStore(
   writePrefs: (patch: PrefPatch) => Promise<void> = async () => {
     throw new Error('偏好写入未接线：本服务句柄未绑定宿主 settings 表单')
   },
+  runDestructive: XingyuanStore['runDestructive'] = async (_reason, operation) => ({ result: await operation() }),
 ): XingyuanStore {
   return {
     spec: xingyuanDomainSpec,
@@ -289,5 +317,6 @@ export function makeXingyuanStore(
     setPrefs: writePrefs,
     newId: () => randomUUID(),
     checkinKey: (taskId, date) => `${taskId}|${date}`,
+    runDestructive,
   }
 }

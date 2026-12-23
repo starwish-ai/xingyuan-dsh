@@ -55,6 +55,15 @@ export async function startMicroAction(
     currentStepNumber: 1,
     updatedAt: now,
   }
+  if (existing !== undefined) {
+    // 已完成（currentStepNumber === null）的旧拆解会被新计划整份覆盖：属重开语义，
+    // 与 restart 共用删除前自动快照（写失败即拒绝覆盖）。首次开始无旧数据可丢，不拍空快照。
+    const { result } = await store.runDestructive({ code: 'restart-micro' }, async () => {
+      await writeGlobal(store, taskId, state)
+      return state
+    })
+    return { state: result, resumed: false }
+  }
   await writeGlobal(store, taskId, state)
   return { state, resumed: false }
 }

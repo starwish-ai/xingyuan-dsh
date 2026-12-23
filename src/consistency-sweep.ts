@@ -6,7 +6,7 @@
  * 由多条独立写组成，进程在级联中途崩溃会留下孤儿记录。本模块在激活期做一次
  * 幂等的补偿性清扫（Git gc / Kafka recovery 同款收敛思路）：
  * - 打卡记录指向不存在的任务 → 删除打卡；
- * - 任务指向不存在的愿望 → 经级联收口 removeTaskCompletely 删除（含其打卡与微行动）；
+ * - 任务指向不存在的愿望 → 经级联收口 removeOrphanTask 删除（含其打卡与微行动，不拍快照）；
  * - global 微行动状态指向不存在的任务 → 移除该键（mutator 执行时**新鲜重读**任务集，
  *   清扫运行期间新建任务的微行动键不会被陈旧快照误删）。
  * 分类颜色覆盖不参与清扫：按设计允许存在零愿望的纯覆盖分类（见 store.renameCategory）。
@@ -16,7 +16,7 @@
  */
 import type { XingyuanStore } from './domain.js'
 import { mutateGlobal } from './store.js'
-import { removeTaskCompletely } from './cascade.js'
+import { removeOrphanTask } from './cascade.js'
 
 export interface SweepReport {
   /** 清除的孤儿打卡记录数（taskId 无对应任务）。 */
@@ -47,9 +47,9 @@ export async function sweepOrphans(store: XingyuanStore): Promise<SweepReport> {
     if (await checkins.delete(key)) report.orphanCheckins += 1
   }
   // 孤儿任务走级联唯一收口（打卡 + 微行动 + 本体一并清）；愿望已不存在，
-  // removeTaskCompletely 内部的进度回写按其自身守卫自然跳过
+  // removeOrphanTask 内部的进度回写按其自身守卫自然跳过，且不拍自动快照
   for (const taskId of orphanTaskIds) {
-    if (await removeTaskCompletely(store, taskId) !== undefined) report.orphanTasks += 1
+    if (await removeOrphanTask(store, taskId) !== undefined) report.orphanTasks += 1
   }
   // 微行动悬挂键：任务集在 mutator 执行时新鲜重读（串行队列保证与并发写互斥）
   await mutateGlobal(store, (global) => {

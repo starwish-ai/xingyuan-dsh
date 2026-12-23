@@ -56,10 +56,16 @@ export function disposeToasts(): void {
 
 const TOAST_GLYPH: Record<ToastKind, string> = { ok: '✓', error: '!', info: 'i' }
 
+/** toast 内的一次性动作（如撤销删除）：点击后先移除 toast 再执行回调。 */
+export interface ToastAction {
+  readonly label: string
+  readonly onClick: () => void
+}
+
 /** 轻提示：成功 2.6s / 错误 4.2s 自动消退，点击立即关闭；textContent 注入天然防 XSS。
  * 字形集合（✓/!/i）对读屏隐藏（aria-hidden）：装饰符不进 live region 播报，语义由文字承担；
  * info 用「i」不用「★」——星标是高重要度记忆的专属标记（.xy-star-hi），语义不撞车。 */
-export function toast(message: string, kind: ToastKind = 'info'): void {
+export function toast(message: string, kind: ToastKind = 'info', action?: ToastAction): void {
   const root = kind === 'error' ? ensureToastAlertRoot() : ensureToastRoot()
   while (root.children.length >= 4) root.firstElementChild?.remove()
   const el = document.createElement('div')
@@ -72,12 +78,24 @@ export function toast(message: string, kind: ToastKind = 'info'): void {
   text.className = 'xy-toast-text'
   text.textContent = message
   el.append(glyph, text)
+  if (action !== undefined) {
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.className = 'xy-toast-action'
+    button.textContent = action.label
+    button.addEventListener('click', (event) => {
+      event.stopPropagation()
+      el.remove()
+      action.onClick()
+    })
+    el.append(button)
+  }
   el.addEventListener('click', () => el.remove())
   root.append(el)
   window.setTimeout(() => {
     el.classList.add('xy-toast-out')
     window.setTimeout(() => el.remove(), 240)
-  }, kind === 'error' ? 4200 : 2600)
+  }, action !== undefined ? 9000 : kind === 'error' ? 4200 : 2600)
 }
 
 /** 统一错误提示（catch 分支用）：ActionError 按 code 本地化，其余消息直出。 */

@@ -20,11 +20,15 @@ import { getApi, postApi, type ApiDeps, type JsonBody } from './api.js'
 import { pageCalendar, pageGrowth, pageToday } from './pages-html.js'
 import { ActionError, HttpError } from './errors.js'
 import type { RoutesConfig } from './config.js'
+import { BackupError } from '../backup.js'
+import { BACKUP_MAX_BYTES } from '../backup-format.js'
 
 export type { RoutesConfig } from './config.js'
 
 /** 动作请求体上限（防误用；正常动作体 <1KB）。 */
 const BODY_MAX_BYTES = 64 * 1024
+/** 备份导入专属上限：完整备份本体上限 + 外层 `{ backup }` JSON 包装余量。 */
+const BACKUP_IMPORT_BODY_MAX_BYTES = BACKUP_MAX_BYTES + 1024 * 1024
 /** 写请求闸门头名：三处字面量由 test/write-gate.test.ts 对拍，改名必同步。 */
 export const WRITE_GATE_HEADER = 'x-xingyuan-write'
 
@@ -38,8 +42,13 @@ const GET_PAGES = new Set(['/', '/today', '/calendar', '/growth'])
  * @param store - 星愿领域服务（bundle 入口打开领域后传入）
  * @param config - 天数窗等可调参数（默认值见 bundle 行 Config）
  */
-export function registerXingyuanRoutes(webServer: Context['webServer'], store: XingyuanStore, config: RoutesConfig): () => void {
-  const deps: ApiDeps = { store, config }
+export function registerXingyuanRoutes(
+  webServer: Context['webServer'],
+  store: XingyuanStore,
+  config: RoutesConfig,
+  backup?: ApiDeps['backup'],
+): () => void {
+  const deps: ApiDeps = { store, config, ...(backup !== undefined ? { backup } : {}) }
   return webServer.register({
     kind: 'prefix',
     path: '/xingyuan',
@@ -71,11 +80,14 @@ async function route(deps: ApiDeps, req: IncomingMessage, res: ServerResponse): 
       if (req.headers[WRITE_GATE_HEADER] !== '1') {
         throw new HttpError(403, '缺少写操作请求头，已拒绝跨站写入', 'write_gate_required')
       }
-      const body = await readJsonBody(req)
+      const body = await readJsonBody(req, path === '/api/action/backup-import' ? BACKUP_IMPORT_BODY_MAX_BYTES : BODY_MAX_BYTES)
       return json(res, 200, await postApi(deps, path, body))
     } catch (error) {
       if (error instanceof HttpError) {
         return json(res, error.status, { error: error.message, ...(error.code !== undefined ? { code: error.code } : {}) })
+      }
+      if (error instanceof BackupError) {
+        return json(res, error.status, { error: error.message, code: error.code })
       }
       if (error instanceof ActionError) {
         return json(res, 400, { error: error.message, code: error.code, ...(error.params !== undefined ? { params: error.params } : {}) })
@@ -102,12 +114,12 @@ function json(res: ServerResponse, status: number, body: unknown): void {
 }
 
 /** 读取并解析 JSON 请求体（超限拒绝；错误携带稳定 code 供客户端本地化）。 */
-async function readJsonBody(req: IncomingMessage): Promise<JsonBody> {
+async function readJsonBody(req: IncomingMessage, maxBytes = BODY_MAX_BYTES): Promise<JsonBody> {
   const chunks: Buffer[] = []
   let size = 0
   for await (const chunk of req) {
     size += (chunk as Buffer).length
-    if (size > BODY_MAX_BYTES) throw new HttpError(413, '请求体过大', 'payload_too_large')
+    if (size > maxBytes) throw new HttpError(413, '请求体过大', 'payload_too_large')
     chunks.push(chunk as Buffer)
   }
   const text = Buffer.concat(chunks).toString('utf8').trim()
