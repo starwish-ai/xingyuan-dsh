@@ -82,8 +82,10 @@ export function SettingsSection(props: { form: ConfigForm<SettingsFormValue> }):
   const [pendingLimit, setPendingLimit] = useState<number | undefined>(undefined)
   // 确认卡语言：乐观值（写入在途顶住回显），失败回滚 + toast
   const [pendingLang, setPendingLang] = useState<'zh' | 'en' | undefined>(undefined)
-  const [saving, setSaving] = useState(false)
-  const [savedMsg, setSavedMsg] = useState('')
+  // 画像与教练风格是同一接口的两类写入，彼此互斥，但成功反馈必须留在各自分节：
+  // 点教练风格不能把画像按钮改成「保存中」，也不能在画像按钮旁提示画像已保存。
+  const [savingKind, setSavingKind] = useState<'profile' | 'coach' | undefined>(undefined)
+  const [savedMsg, setSavedMsg] = useState<{ readonly kind: 'profile' | 'coach'; readonly text: string } | undefined>(undefined)
   // 二次确认开关：本地乐观值（undefined=跟随远端快照）——写入在途时 UI 立即响应，失败回滚
   const [pendingToggle, setPendingToggle] = useState<boolean | undefined>(undefined)
   // 确认类目明细：乐观值为「合并后的完整对象」（每次写整体下发），失败回滚
@@ -174,17 +176,19 @@ export function SettingsSection(props: { form: ConfigForm<SettingsFormValue> }):
     if (savedTimer.current !== undefined) window.clearTimeout(savedTimer.current)
   }, [])
 
-  const flashSaved = (text: string): void => {
-    setSavedMsg(text)
+  const saving = savingKind !== undefined
+
+  const flashSaved = (kind: 'profile' | 'coach', text: string): void => {
+    setSavedMsg({ kind, text })
     if (savedTimer.current !== undefined) window.clearTimeout(savedTimer.current)
-    savedTimer.current = window.setTimeout(() => setSavedMsg(''), 2400)
+    savedTimer.current = window.setTimeout(() => setSavedMsg(undefined), 2400)
   }
 
   /** 写操作统一入口：防重入 + 失败 toast（成功回调由调用方提供）。 */
-  const runSave = (run: () => Promise<void>): void => {
+  const runSave = (kind: 'profile' | 'coach', run: () => Promise<void>): void => {
     if (saving) return
-    setSaving(true)
-    run().catch(toastError).finally(() => setSaving(false))
+    setSavingKind(kind)
+    run().catch(toastError).finally(() => setSavingKind(undefined))
   }
 
   /** 切换确认卡语言。 */
@@ -234,17 +238,17 @@ export function SettingsSection(props: { form: ConfigForm<SettingsFormValue> }):
 
   const saveCoach = (style: string): void => {
     if (saving || profile === undefined || style === profile.coachStyle) return
-    runSave(() => postJson<{ coachStyle: string }>('/xingyuan/api/profile', { coachStyle: style })
+    runSave('coach', () => postJson<{ coachStyle: string }>('/xingyuan/api/profile', { coachStyle: style })
       .then((p) => {
         setProfile((current) => ({ ...(current ?? {}), coachStyle: p.coachStyle }))
-        flashSaved(t('settings.coach.saved'))
+        flashSaved('coach', t('settings.coach.saved'))
       }))
   }
 
   const saveProfile = (): void => {
     // 画像未成功加载前禁止保存：空草稿会把库里的昵称/职业/兴趣覆盖清空（0.7.0 回归）
     if (saving || profile === undefined) return
-    runSave(() => postJson<ProfilePayloadLike>('/xingyuan/api/profile', {
+    runSave('profile', () => postJson<ProfilePayloadLike>('/xingyuan/api/profile', {
       nickname: nicknameDraft,
       occupation: occupationDraft,
       interests: interestsDraft,
@@ -254,7 +258,7 @@ export function SettingsSection(props: { form: ConfigForm<SettingsFormValue> }):
         setNicknameDraft(p.nickname ?? '')
         setOccupationDraft(p.occupation ?? '')
         setInterestsDraft((p.interests ?? []).join(activeLocale() === 'en' ? ', ' : '、'))
-        flashSaved(t('settings.profile.saved'))
+        flashSaved('profile', t('settings.profile.saved'))
       }))
   }
 
@@ -276,6 +280,10 @@ export function SettingsSection(props: { form: ConfigForm<SettingsFormValue> }):
         profileError !== undefined ? t('settings.coach.loadFailed', { error: profileError })
           : profile === undefined ? t('common.loading') + '…'
           : t('settings.coach.hint')),
+      savedMsg?.kind === 'coach'
+        ? createElement('span', { className: 'xy-saved', role: 'status' },
+            createElement('span', { 'aria-hidden': 'true' }, '✓ '), savedMsg.text)
+        : null,
       profileError !== undefined
         ? createElement('button', { className: 'xy-btn', onClick: loadProfile }, t('common.retry'))
         : null),
@@ -288,7 +296,7 @@ export function SettingsSection(props: { form: ConfigForm<SettingsFormValue> }):
         createElement('input', {
           className: 'xy-input xy-input-wide', placeholder: t('settings.profile.nicknamePlaceholder'), maxLength: 50,
           autoComplete: 'off', name: 'xy-nickname',
-          disabled: profile === undefined,
+          disabled: profile === undefined || savingKind === 'profile',
           value: nicknameDraft, onChange: (e: { target: { value: string } }) => setNicknameDraft(e.target.value),
         })),
       createElement('label', { className: 'xy-field' },
@@ -296,7 +304,7 @@ export function SettingsSection(props: { form: ConfigForm<SettingsFormValue> }):
         createElement('input', {
           className: 'xy-input xy-input-wide', placeholder: t('settings.profile.occupationPlaceholder'), maxLength: 100,
           autoComplete: 'off', name: 'xy-occupation',
-          disabled: profile === undefined,
+          disabled: profile === undefined || savingKind === 'profile',
           value: occupationDraft, onChange: (e: { target: { value: string } }) => setOccupationDraft(e.target.value),
         })),
       createElement('label', { className: 'xy-field' },
@@ -304,17 +312,17 @@ export function SettingsSection(props: { form: ConfigForm<SettingsFormValue> }):
         createElement('input', {
           className: 'xy-input xy-input-wide', placeholder: t('settings.profile.interestsPlaceholder'),
           autoComplete: 'off', name: 'xy-interests',
-          disabled: profile === undefined,
+          disabled: profile === undefined || savingKind === 'profile',
           value: interestsDraft, onChange: (e: { target: { value: string } }) => setInterestsDraft(e.target.value),
         })),
       createElement('div', { className: 'xy-save-row' },
         createElement('button', {
           className: 'xy-btn xy-btn-primary', disabled: saving || profile === undefined, onClick: saveProfile,
-        }, saving ? t('settings.profile.saving') : t('settings.profile.save')),
-        savedMsg !== '' ? createElement('span', { className: 'xy-saved', role: 'status' },
+        }, savingKind === 'profile' ? t('settings.profile.saving') : t('settings.profile.save')),
+        savedMsg?.kind === 'profile' ? createElement('span', { className: 'xy-saved', role: 'status' },
           // 勾形装饰对读屏隐藏（语义由文案承担），与卡片完成态同一语法
           createElement('span', { 'aria-hidden': 'true' }, '✓ '),
-          savedMsg) : null),
+          savedMsg.text) : null),
       createElement('p', { className: 'xy-hint' }, t('settings.profile.sharedHint'))),
     // 表单不可用时整页一次说清（作用于下方三卡：写操作确认 / 对话偏好 / 标签页显示）。
     // 0.1.7 起本页只在宿主真的组装出那一行时才注册（configForms.whileServed），

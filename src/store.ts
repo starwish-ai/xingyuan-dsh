@@ -4,6 +4,7 @@
  */
 import type { CheckinRecord, MemoryRecord, TaskRecord, WishRecord, XingyuanGlobal, XingyuanStore } from './domain.js'
 import { COACH_STYLES } from './domain.js'
+import { runStoreExclusive } from './write-lock.js'
 import { CATEGORY_COLOR_KEYS } from './category-color.js'
 import {
   addDays,
@@ -111,7 +112,7 @@ async function ignoreMissingKey(run: () => Promise<unknown>): Promise<void> {
 }
 
 /** 重算并写回任务状态/进度（打卡、取消打卡、更新、领取后调用）。 */
-export async function syncTaskProgress(store: XingyuanStore, taskId: string, today = todayIso()): Promise<Task> {
+async function syncTaskProgressUnlocked(store: XingyuanStore, taskId: string, today = todayIso()): Promise<Task> {
   return mapMissingKey(
     () => store.domain.table('tasks').update(taskId, (task) => syncTaskValue(store, task, today)),
     () => new ToolError(`任务不存在或已被删除：${taskId}`, 'not_found', { taskId }),
@@ -233,7 +234,7 @@ function buildWishValue(
  * 创建愿望（唯一写路径）：字段校验同源（格式/非过去、分类名长度、颜色键白名单），
  * 进度基线为零。工具面与路由面共用。
  */
-export async function createWish(
+async function createWishUnlocked(
   store: XingyuanStore,
   input: Pick<WishRecord, 'title' | 'categoryName'> & Partial<Pick<WishRecord, 'colorKey' | 'description' | 'estimatedCompletionDate'>>,
   today = todayIso(),
@@ -256,7 +257,7 @@ export async function createWish(
  * - 空串/纯空白 = 清除该可选字段（与分类颜色覆盖「空串=清除」同一约定）；
  * - title / categoryName 为必持字段，清空即报错。
  */
-export async function updateWish(
+async function updateWishUnlocked(
   store: XingyuanStore,
   wishId: string,
   patch: Partial<Pick<WishRecord, 'title' | 'description' | 'categoryName' | 'colorKey' | 'estimatedCompletionDate'>>,
@@ -338,7 +339,7 @@ export function claimedDaysSum(tasks: Iterable<Task>): { required: number; compl
 }
 
 /** 愿望进度重算（承诺口径）：分母只计已领取任务的应打/已打汇总，progress = 完成率百分比。 */
-export async function syncWishProgress(store: XingyuanStore, wishId: string): Promise<void> {
+async function syncWishProgressUnlocked(store: XingyuanStore, wishId: string): Promise<void> {
   const wishTasks: Task[] = []
   for (const [, task] of store.domain.table('tasks').entries()) {
     if (task.wishId === wishId) wishTasks.push(task)
@@ -441,7 +442,7 @@ export function freshWishesWithTasks(store: XingyuanStore, wishes?: Wish[], toda
  * 若未来在校验与 put 之间插入任何 await（遥测/审计/事件前置），该竞态即复活
  * （already_checked 语义失效），必须先补互斥再插入。
  */
-export async function performCheckIn(
+async function performCheckInUnlocked(
   store: XingyuanStore,
   taskId: string,
   date: string | undefined,
@@ -497,7 +498,7 @@ function validateTargetDate(task: Task, target: string, today: string): void {
 }
 
 /** 取消打卡：指定日期撤销；不传日期取消最近一次。 */
-export async function cancelCheckIn(
+async function cancelCheckInUnlocked(
   store: XingyuanStore,
   taskId: string,
   date: string | undefined,
@@ -522,7 +523,7 @@ export async function cancelCheckIn(
 }
 
 /** 创建任务（requiredDays 由计算器唯一口径得出）。 */
-export async function createTask(
+async function createTaskUnlocked(
   store: XingyuanStore,
   input: Pick<Task, 'name' | 'checkInCycle'> & Partial<Pick<Task, 'wishId' | 'hint' | 'dueDate' | 'source' | 'status'>>,
   today = todayIso(),
@@ -584,7 +585,7 @@ function assertDueWithinHorizon(dueDate: string, today: string): void {
  * 全部真实机会日勾完也永远达不到 requiredDays，任务无法达标完结。
  * 与 performCheckIn/cancelCheckIn 同为自足式写操作：内部完成进度联动。
  */
-export async function claimTask(store: XingyuanStore, taskId: string, today = todayIso()): Promise<Task> {
+async function claimTaskUnlocked(store: XingyuanStore, taskId: string, today = todayIso()): Promise<Task> {
   await mapMissingKey(() => store.domain.table('tasks').update(taskId, (task) => {
     if (task.status !== 'pending') throw new ToolError('只有待领取状态的任务可以领取', 'already_claimed')
     // 截止日已过的待领取任务拒绝领取：锚点=领取日（晚于截止日）时序列为空，
@@ -616,7 +617,7 @@ export async function claimTask(store: XingyuanStore, taskId: string, today = to
  * hint/dueDate 可清；清除截止日使任务回到「无机会日约束」口径并按锚点重算应打天数。
  * 延长已过期任务的截止日触发重新开始。进度与愿望库存联动在此收口。
  */
-export async function updateTask(
+async function updateTaskUnlocked(
   store: XingyuanStore,
   taskId: string,
   patch: Partial<Pick<Task, 'name' | 'hint' | 'dueDate' | 'checkInCycle'>>,
@@ -739,7 +740,7 @@ export function planForDay(store: XingyuanStore, date: string): DayPlan {
  * 返回改名后的愿望记录（供事件补发）；覆盖迁移与愿望是否存在解耦
  * （分类管理面板允许存在零愿望的纯覆盖分类）。
  */
-export async function renameCategory(store: XingyuanStore, oldName: string, newName: string): Promise<Wish[]> {
+async function renameCategoryUnlocked(store: XingyuanStore, oldName: string, newName: string): Promise<Wish[]> {
   // 新名必须先过分类名口径：本用例逐条 put，漏校验会让写路径闸门在循环中途
   // 抛 invalid_record——前 N 个愿望已改名、其余未改、颜色覆盖键迁移根本不执行，
   // 留下一个无回滚的半改状态（工具面另有一处同源预检，见 tools.ts 的确认前校验）。
@@ -800,7 +801,7 @@ export function allMemories(store: XingyuanStore): MemoryRecord[] {
 }
 
 /** 记忆存取。 */
-export async function saveMemory(store: XingyuanStore, key: string, value: string, category: MemoryRecord['category'], importance: MemoryRecord['importance']): Promise<void> {
+async function saveMemoryUnlocked(store: XingyuanStore, key: string, value: string, category: MemoryRecord['category'], importance: MemoryRecord['importance']): Promise<void> {
   await store.domain.table('memories').put(key, { key, value, category, importance, createdAt: Date.now() })
 }
 
@@ -917,7 +918,7 @@ const globalWriteQueues = new WeakMap<XingyuanStore, Promise<unknown>>()
  * 也不得把 mutator 里的 await 间隙当并发边界——链保证的只是互斥顺序。
  * mutator 返回原快照引用 = 无变更，跳过落库（幂等调用零写入）。
  */
-export async function mutateGlobal(store: XingyuanStore, mutator: (global: XingyuanGlobal) => XingyuanGlobal | Promise<XingyuanGlobal>): Promise<void> {
+async function mutateGlobalUnlocked(store: XingyuanStore, mutator: (global: XingyuanGlobal) => XingyuanGlobal | Promise<XingyuanGlobal>): Promise<void> {
   const tail = globalWriteQueues.get(store) ?? Promise.resolve()
   const run = tail.then(async () => {
     const current = store.domain.global.get()
@@ -983,4 +984,94 @@ export async function updateProfileGlobal(
     }
     return next
   })
+}
+
+// ===== 存储写锁入口（导出名即所有业务调用方使用的唯一写路径） =====
+// 每个顶层写操作在同一个 per-store 独占锁内完成全部读改写；内部互调经
+// AsyncLocalStorage 重入。破坏性入口不在此层加锁：它们先入备份队列，
+// 由 BackupService 在队列任务内部连同快照一起持锁（避免与恢复队列死锁）。
+
+export function syncTaskProgress(store: XingyuanStore, taskId: string, today = todayIso()): Promise<Task> {
+  return runStoreExclusive(store, () => syncTaskProgressUnlocked(store, taskId, today))
+}
+
+export function createWish(
+  store: XingyuanStore,
+  input: Pick<WishRecord, 'title' | 'categoryName'> & Partial<Pick<WishRecord, 'colorKey' | 'description' | 'estimatedCompletionDate'>>,
+  today = todayIso(),
+): Promise<WishRecord> {
+  return runStoreExclusive(store, () => createWishUnlocked(store, input, today))
+}
+
+export function updateWish(
+  store: XingyuanStore,
+  wishId: string,
+  patch: Partial<Pick<WishRecord, 'title' | 'description' | 'categoryName' | 'colorKey' | 'estimatedCompletionDate'>>,
+  today = todayIso(),
+): Promise<WishRecord> {
+  return runStoreExclusive(store, () => updateWishUnlocked(store, wishId, patch, today))
+}
+
+export function syncWishProgress(store: XingyuanStore, wishId: string): Promise<void> {
+  return runStoreExclusive(store, () => syncWishProgressUnlocked(store, wishId))
+}
+
+export function performCheckIn(
+  store: XingyuanStore,
+  taskId: string,
+  date: string | undefined,
+  today = todayIso(),
+): Promise<{ date: string; task: Task }> {
+  return runStoreExclusive(store, () => performCheckInUnlocked(store, taskId, date, today))
+}
+
+export function cancelCheckIn(
+  store: XingyuanStore,
+  taskId: string,
+  date: string | undefined,
+  today = todayIso(),
+): Promise<{ date: string; task: Task }> {
+  return runStoreExclusive(store, () => cancelCheckInUnlocked(store, taskId, date, today))
+}
+
+export function createTask(
+  store: XingyuanStore,
+  input: Pick<Task, 'name' | 'checkInCycle'> & Partial<Pick<Task, 'wishId' | 'hint' | 'dueDate' | 'source' | 'status'>>,
+  today = todayIso(),
+): Promise<Task> {
+  return runStoreExclusive(store, () => createTaskUnlocked(store, input, today))
+}
+
+export function claimTask(store: XingyuanStore, taskId: string, today = todayIso()): Promise<Task> {
+  return runStoreExclusive(store, () => claimTaskUnlocked(store, taskId, today))
+}
+
+export function updateTask(
+  store: XingyuanStore,
+  taskId: string,
+  patch: Partial<Pick<Task, 'name' | 'hint' | 'dueDate' | 'checkInCycle'>>,
+  today = todayIso(),
+): Promise<Task> {
+  return runStoreExclusive(store, () => updateTaskUnlocked(store, taskId, patch, today))
+}
+
+export function renameCategory(store: XingyuanStore, oldName: string, newName: string): Promise<Wish[]> {
+  return runStoreExclusive(store, () => renameCategoryUnlocked(store, oldName, newName))
+}
+
+export function saveMemory(
+  store: XingyuanStore,
+  key: string,
+  value: string,
+  category: MemoryRecord['category'],
+  importance: MemoryRecord['importance'],
+): Promise<void> {
+  return runStoreExclusive(store, () => saveMemoryUnlocked(store, key, value, category, importance))
+}
+
+export function mutateGlobal(
+  store: XingyuanStore,
+  mutator: (global: XingyuanGlobal) => XingyuanGlobal | Promise<XingyuanGlobal>,
+): Promise<void> {
+  return runStoreExclusive(store, () => mutateGlobalUnlocked(store, mutator))
 }

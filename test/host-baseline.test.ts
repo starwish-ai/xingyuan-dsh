@@ -75,6 +75,25 @@ function patchedHostPackages(): string[] {
   return names
 }
 
+/** cordis.patch.yml 里带 id 与 name 的宿主行（顶层补丁/insert 列表）。 */
+function patchedHostRows(): Array<{ id: string; name: string }> {
+  const text = readFileSync(join(pkgRoot, 'cordis.patch.yml'), 'utf8')
+  const document = load(text, { schema: CORE_SCHEMA.extend([jsExprType]) }) as unknown
+  const rows: Array<{ id: string; name: string }> = []
+  const walk = (value: unknown): void => {
+    if (Array.isArray(value)) return value.forEach(walk)
+    if (value !== null && typeof value === 'object') {
+      const record = value as Record<string, unknown>
+      if (typeof record.id === 'string' && typeof record.name === 'string') {
+        rows.push({ id: record.id, name: record.name })
+      }
+      Object.values(record).forEach(walk)
+    }
+  }
+  walk(document)
+  return rows
+}
+
 /** src/ 全量源码文本（host 与 client 两半侧的 import / declare module 都在里面）。 */
 const allSource = readdirSync(join(pkgRoot, 'src'), { recursive: true })
   .filter((name): name is string => typeof name === 'string' && name.endsWith('.ts'))
@@ -172,5 +191,19 @@ describe('dsh 版本闸门对拍（peer 范围 ↔ 钉住版本 ↔ 实装版本
       const referenced = allSource.includes(name) || used.has(name) || serviceKeys.includes(camel(shortName))
       expect(referenced, `peer ${name} 既无源码引用、也不被补丁/inject/服务键证实（虚标）`).toBe(true)
     }
+  })
+
+  it('不重复声明官方 dsh-web-app 已贡献的 schedule 行（否则插件更新/卸载报 bundle-in-use）', () => {
+    // DSH 0.3.0-rc.5 的 @deepseek-ai/dsh-web-app/cordis.patch.yml 已插入 id: schedule。
+    // 插件管理器把本包补丁里的每一行都当作本包贡献；同一行 id/name 若仍被官方宿主激活，
+    // 卸载旧版时就会判定本包仍在使用、抛 bundle-in-use，导致更新整体失败。
+    // 本包只消费宿主原生 schedule_* 工具，不拥有/补插这一行，也不声明已用不到的 peer。
+    const rows = patchedHostRows()
+    expect(
+      rows.some((row) => row.id === 'schedule' || row.name === '@deepseek-ai/dsh-schedule'),
+      'cordis.patch.yml 不得再补插 @deepseek-ai/dsh-schedule（DSH 0.3.0-rc.5+ 由 dsh-web-app 官方提供）',
+    ).toBe(false)
+    expect(pkg.peerDependencies['@deepseek-ai/dsh-schedule']).toBeUndefined()
+    expect(pkg.devDependencies['@deepseek-ai/dsh-schedule']).toBeUndefined()
   })
 })

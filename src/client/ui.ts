@@ -19,8 +19,19 @@ export function NoPresetHint(): ReactElement | null {
 
 type ToastKind = 'ok' | 'error' | 'info'
 
+let toastLayer: HTMLElement | undefined
 let toastRoot: HTMLElement | undefined
 let toastAlertRoot: HTMLElement | undefined
+
+/** 唯一共用的固定定位层：polite/assertive 各有独立 live region，但在同一列里正常排布。 */
+function ensureToastLayer(): HTMLElement {
+  if (toastLayer !== undefined && toastLayer.isConnected) return toastLayer
+  const layer = document.createElement('div')
+  layer.className = 'xy-toast-layer'
+  document.body.append(layer)
+  toastLayer = layer
+  return layer
+}
 
 function ensureToastRoot(): HTMLElement {
   if (toastRoot !== undefined && toastRoot.isConnected) return toastRoot
@@ -28,7 +39,7 @@ function ensureToastRoot(): HTMLElement {
   root.className = 'xy-toasts'
   root.setAttribute('role', 'status')
   root.setAttribute('aria-live', 'polite')
-  document.body.append(root)
+  ensureToastLayer().append(root)
   toastRoot = root
   return root
 }
@@ -41,16 +52,17 @@ function ensureToastAlertRoot(): HTMLElement {
   root.className = 'xy-toasts'
   root.setAttribute('role', 'alert')
   root.setAttribute('aria-live', 'assertive')
-  document.body.append(root)
+  // 错误提示排在成功/信息之上，两者互不遮挡；独立 live region 保持不变。
+  ensureToastLayer().prepend(root)
   toastAlertRoot = root
   return root
 }
 
 /** 插件卸载时清空 toast 容器（HMR/停用不留残骸）。 */
 export function disposeToasts(): void {
-  toastRoot?.remove()
+  toastLayer?.remove()
+  toastLayer = undefined
   toastRoot = undefined
-  toastAlertRoot?.remove()
   toastAlertRoot = undefined
 }
 
@@ -62,7 +74,8 @@ export interface ToastAction {
   readonly onClick: () => void
 }
 
-/** 轻提示：成功 2.6s / 错误 4.2s 自动消退，点击立即关闭；textContent 注入天然防 XSS。
+/** 轻提示：成功 2.6s / 错误 4.2s / 带动作 12s 自动消退；带动作的提示在悬停或焦点位于其中时
+ * 暂停计时（键盘用户可按 Tab 到达动作键，读屏不会在阅读途中丢失）。点击立即关闭；textContent 注入天然防 XSS。
  * 字形集合（✓/!/i）对读屏隐藏（aria-hidden）：装饰符不进 live region 播报，语义由文字承担；
  * info 用「i」不用「★」——星标是高重要度记忆的专属标记（.xy-star-hi），语义不撞车。 */
 export function toast(message: string, kind: ToastKind = 'info', action?: ToastAction): void {
@@ -78,6 +91,30 @@ export function toast(message: string, kind: ToastKind = 'info', action?: ToastA
   text.className = 'xy-toast-text'
   text.textContent = message
   el.append(glyph, text)
+  const duration = action !== undefined ? 12_000 : kind === 'error' ? 4200 : 2600
+  let timer: number | undefined
+  let heldByHover = false
+  let heldByFocus = false
+  const pause = (): void => {
+    if (timer === undefined) return
+    window.clearTimeout(timer)
+    timer = undefined
+  }
+  const dismiss = (): void => {
+    pause()
+    el.remove()
+  }
+  const arm = (): void => {
+    pause()
+    timer = window.setTimeout(() => {
+      timer = undefined
+      el.classList.add('xy-toast-out')
+      window.setTimeout(() => el.remove(), 240)
+    }, duration)
+  }
+  const releaseIfIdle = (): void => {
+    if (!heldByHover && !heldByFocus) arm()
+  }
   if (action !== undefined) {
     const button = document.createElement('button')
     button.type = 'button'
@@ -85,17 +122,22 @@ export function toast(message: string, kind: ToastKind = 'info', action?: ToastA
     button.textContent = action.label
     button.addEventListener('click', (event) => {
       event.stopPropagation()
-      el.remove()
+      dismiss()
       action.onClick()
     })
     el.append(button)
+    el.addEventListener('mouseenter', () => { heldByHover = true; pause() })
+    el.addEventListener('mouseleave', () => { heldByHover = false; releaseIfIdle() })
+    el.addEventListener('focusin', () => { heldByFocus = true; pause() })
+    el.addEventListener('focusout', (event: FocusEvent) => {
+      if (el.contains(event.relatedTarget as Node | null)) return
+      heldByFocus = false
+      releaseIfIdle()
+    })
   }
-  el.addEventListener('click', () => el.remove())
+  el.addEventListener('click', dismiss)
   root.append(el)
-  window.setTimeout(() => {
-    el.classList.add('xy-toast-out')
-    window.setTimeout(() => el.remove(), 240)
-  }, action !== undefined ? 9000 : kind === 'error' ? 4200 : 2600)
+  arm()
 }
 
 /** 统一错误提示（catch 分支用）：ActionError 按 code 本地化，其余消息直出。 */

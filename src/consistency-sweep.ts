@@ -17,6 +17,7 @@
 import type { XingyuanStore } from './domain.js'
 import { mutateGlobal } from './store.js'
 import { removeOrphanTask } from './cascade.js'
+import { runStoreExclusive } from './write-lock.js'
 
 export interface SweepReport {
   /** 清除的孤儿打卡记录数（taskId 无对应任务）。 */
@@ -27,11 +28,12 @@ export interface SweepReport {
   orphanMicroEntries: number
 }
 
-export async function sweepOrphans(store: XingyuanStore): Promise<SweepReport> {
-  const report: SweepReport = { orphanCheckins: 0, orphanTasks: 0, orphanMicroEntries: 0 }
-  const tasks = store.domain.table('tasks')
-  const checkins = store.domain.table('checkins')
-  const wishIds = new Set([...store.domain.table('wishes').entries()].map(([id]) => id))
+export function sweepOrphans(store: XingyuanStore): Promise<SweepReport> {
+  return runStoreExclusive(store, async () => {
+    const report: SweepReport = { orphanCheckins: 0, orphanTasks: 0, orphanMicroEntries: 0 }
+    const tasks = store.domain.table('tasks')
+    const checkins = store.domain.table('checkins')
+    const wishIds = new Set([...store.domain.table('wishes').entries()].map(([id]) => id))
   // 先收集后删：不依赖表迭代中删除的语义
   const orphanTaskIds: string[] = []
   const liveTaskIds = new Set<string>()
@@ -63,5 +65,6 @@ export async function sweepOrphans(store: XingyuanStore): Promise<SweepReport> {
     report.orphanMicroEntries += dangling.length
     return { ...global, microActions: Object.keys(rest).length > 0 ? rest : undefined }
   })
-  return report
+    return report
+  })
 }

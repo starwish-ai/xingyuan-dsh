@@ -12,6 +12,7 @@ import type { TaskRecord, WishRecord, XingyuanStore } from './domain.js'
 import type { DestructiveReason } from './backup-format.js'
 import { restartMicroAction } from './micro.js'
 import { syncWishProgress } from './store.js'
+import { runStoreExclusive } from './write-lock.js'
 
 /** 单任务删除回执：被删任务 + 自动快照 id（未接备份服务时无）。 */
 export interface RemovedTaskResult {
@@ -42,12 +43,14 @@ export interface RemovedWishesResult {
 }
 
 /** 删除任务的全部打卡记录。 */
-export async function removeAllCheckins(store: XingyuanStore, taskId: string): Promise<void> {
-  const keys: string[] = []
-  for (const [key, record] of store.domain.table('checkins').entries()) {
-    if (record.taskId === taskId) keys.push(key)
-  }
-  for (const key of keys) await store.domain.table('checkins').delete(key)
+export function removeAllCheckins(store: XingyuanStore, taskId: string): Promise<void> {
+  return runStoreExclusive(store, async () => {
+    const keys: string[] = []
+    for (const [key, record] of store.domain.table('checkins').entries()) {
+      if (record.taskId === taskId) keys.push(key)
+    }
+    for (const key of keys) await store.domain.table('checkins').delete(key)
+  })
 }
 
 /** 销毁任务本体及其打卡/微行动痕迹（不联动愿望进度——由调用方按语义决定是否回写）。 */
@@ -109,8 +112,8 @@ export async function removeTasksCompletely(store: XingyuanStore, taskIds: reado
  * 一致性清扫专用：删除孤儿任务不拍快照（快照发生在启动清扫期间只会固化脏状态，
  * 且孤儿本就不可从工具/页面触达）。生产入口仍走 removeTaskCompletely。
  */
-export async function removeOrphanTask(store: XingyuanStore, taskId: string): Promise<TaskRecord | undefined> {
-  return removeTaskCore(store, taskId)
+export function removeOrphanTask(store: XingyuanStore, taskId: string): Promise<TaskRecord | undefined> {
+  return runStoreExclusive(store, () => removeTaskCore(store, taskId))
 }
 
 /**

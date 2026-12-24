@@ -5,6 +5,50 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.1] - 2026-12-24
+
+### Fixed
+- **Plugin update stuck with "bundle-in-use" on DSH 0.3.0-rc.5**: `dsh-web-app` now contributes
+  the official `schedule` row itself. XingYuan's bundle patch still inserted a duplicate
+  `id: schedule` row for `@deepseek-ai/dsh-schedule`; when updating or removing 0.6.9/0.7.0,
+  the plugin manager attributed the still-active official scheduler to XingYuan and refused to
+  remove the old version. The duplicate row is removed, so the official scheduler stays owned
+  and loaded by DSH, while XingYuan continues to consume its native `schedule_*` tools through
+  prompt guidance only.
+- **Backup actions no longer look stuck on realistic data sizes**: `backup-list` and
+  `backup-create` now use the same five-minute wait as export/restore/import instead of the
+  ordinary 15-second action timeout; a slow snapshot is no longer reported as failed while it
+  is still being written.
+- **Undo after deleting is explicit and safe**: the undo toast now asks for confirmation and
+  states that it rolls the entire data set back to before the deletion, overwriting other
+  changes made since; the snapshot just before rollback is still created automatically.
+- **Restore button feedback names the target implicitly**: only the snapshot being restored
+  shows "Working…"; other rows stay labelled "Restore" while disabled.
+- **Toast stacking and accessibility**: success and error notifications now share one fixed
+  layer in separate live regions, so they stack instead of overlapping. Actionable undo toast
+  stays longer (12 s) and pauses its timer while hovered or keyboard-focused.
+- **Settings feedback is separated**: coach-style save feedback and busy state belong to the
+  coach card; profile save state belongs to the profile card. Profile inputs are disabled while
+  saving, so a late response can no longer overwrite text typed during the request.
+- **Cross-tab data safety**: all ordinary writes, destructive operations, export, snapshot,
+  restore and import now share one per-store exclusive FIFO lock. A snapshot is taken and the
+  destructive operation runs atomically relative to check-ins/creates/edits; restore/import
+  and rollback no longer interleave with normal writes. `startMicroAction` re-checks task
+  existence and current state inside the lock, so a queued start cannot resurrect deleted
+  state; startup orphan sweep runs under the same lock.
+- **Backup admission is fail-safe**: export and automatic snapshots run the same record-count
+  and 10-year due-date/horizon semantic checks as import, so the app cannot produce a backup
+  that it refuses to restore. Rotation never evicts the snapshot just written even if the
+  system clock moves backwards or timestamps collide.
+
+### Changed
+- Removed the now-unused `@deepseek-ai/dsh-schedule` peer/dev dependency and its optional-peer
+  metadata; added a regression test that the bundle patch no longer declares the official
+  schedule row or dependency.
+- Added six regression tests for backup concurrency/serialization, snapshot rotation protection,
+  import horizon limits, export admission limits and micro-action resurrection; total suite is
+  now 346 tests across 27 files.
+
 ## [0.7.0] - 2026-12-23
 
 Data recoverability MVP: destructive actions now create a local snapshot first, and users can

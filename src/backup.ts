@@ -25,7 +25,7 @@ import {
   type WishRecord,
   type XingyuanStore,
 } from './domain.js'
-import { isIsoDate } from './opportunity.js'
+import { isIsoDate, todayIso } from './opportunity.js'
 import {
   CONFIRM_LANGS,
   MEMORY_LIMIT_MAX,
@@ -33,7 +33,8 @@ import {
   type PrefPatch,
 } from './pref-policy.js'
 import { normalizeHiddenTabs, TAB_IDS, TAB_VISIBILITY_MODES, type TabId } from './tab-policy.js'
-import { mutateGlobal } from './store.js'
+import { DUE_DATE_HORIZON_DAYS, mutateGlobal } from './store.js'
+import { runStoreExclusive } from './write-lock.js'
 import {
   BACKUP_FORMAT,
   BACKUP_FORMAT_VERSION,
@@ -177,15 +178,31 @@ function assertBackupSemantics(data: BackupData): void {
   }
 
   const taskIds = new Set<string>()
+  const today = todayIso()
+  const todayNum = Date.parse(`${today}T00:00:00Z`)
   for (const task of tasks) {
     if (taskIds.has(task.taskId)) invalidBackup(`任务 ID 重复：${short(task.taskId)}`)
     taskIds.add(task.taskId)
     if (task.wishId !== undefined && !wishIds.has(task.wishId)) {
       invalidBackup(`任务「${short(task.name)}」引用了不存在的愿望`)
     }
-    if (task.dueDate !== undefined && !isIsoDate(task.dueDate)) invalidBackup(`任务「${short(task.name)}」截止日期非法`)
     if (task.claimDate !== undefined && !isIsoDate(task.claimDate)) invalidBackup(`任务「${short(task.name)}」领取日期非法`)
     if (!isIsoDate(task.createdAt.slice(0, 10))) invalidBackup(`任务「${short(task.name)}」创建日期非法`)
+    if (task.dueDate !== undefined) {
+      if (!isIsoDate(task.dueDate)) invalidBackup(`任务「${short(task.name)}」截止日期非法`)
+      // 与 createTask/updateTask 同一条 10 年地平线：机会日按截止日逐期物化，
+      // 手工构造的 9999 年截止日会让恢复后的每次读取都重建数百万日期格。
+      const dueNum = Date.parse(`${task.dueDate}T00:00:00Z`)
+      if ((dueNum - todayNum) / 86_400_000 > DUE_DATE_HORIZON_DAYS) {
+        invalidBackup(`任务「${short(task.name)}」截止日期超过今天起 10 年上限`)
+      }
+      // 锚点到截止日的跨度同样封顶：正常写路径从今天起算，历史数据不可能天然超限；
+      // 防止归档/篡改把 createdAt 写成远早于截止日的日期，物化同样数量的日期格。
+      const anchor = task.claimDate ?? task.createdAt.slice(0, 10)
+      if ((dueNum - Date.parse(`${anchor}T00:00:00Z`)) / 86_400_000 > DUE_DATE_HORIZON_DAYS) {
+        invalidBackup(`任务「${short(task.name)}」打卡跨度超过 10 年上限`)
+      }
+    }
   }
 
   for (const [taskId, state] of Object.entries(data.global.microActions ?? {})) {
@@ -287,14 +304,6 @@ export function createBackupService(options: BackupServiceOptions): BackupServic
   const keep = clampKeep(options.keep)
   const maxBytes = options.maxBytes ?? BACKUP_MAX_BYTES
   const now = options.now ?? (() => new Date())
-  let tail: Promise<void> = Promise.resolve()
-
-  /** 备份/恢复/破坏性操作共用的串行队列：失败不阻断后续操作。 */
-  function enqueue<T>(task: () => Promise<T>): Promise<T> {
-    const run = tail.then(task)
-    tail = run.then(() => undefined, () => undefined)
-    return run
-  }
 
   function readPrefs(): BackupPrefs {
     const prefs = store.prefs()
@@ -333,6 +342,9 @@ export function createBackupService(options: BackupServiceOptions): BackupServic
   }
 
   function serializeDocument(doc: BackupDocument): string {
+    // 导出/拼接自动快照自身也必须满足导入的全部语义准入（记录数上限、引用、地平线等）：
+    // 否则应用自己写出的备份可能导不回来，pre-restore 安全快照也会失去可恢复性。
+    assertBackupSemantics(doc.data)
     const text = JSON.stringify(doc)
     if (Buffer.byteLength(text, 'utf8') > maxBytes) {
       throw new BackupError('backup_too_large', `备份数据过大（上限 ${Math.floor(maxBytes / (1024 * 1024))} MB），无法安全保存/恢复`)
@@ -344,7 +356,7 @@ export function createBackupService(options: BackupServiceOptions): BackupServic
     return { id, createdAt: doc.createdAt, bytes, source: doc.source, counts: countsOf(doc.data.tables) }
   }
 
-  async function pruneSnapshots(): Promise<void> {
+  async function pruneSnapshots(protectedId: string): Promise<void> {
     let names: string[]
     try {
       names = (await readdir(dir, { withFileTypes: true }))
@@ -355,9 +367,15 @@ export function createBackupService(options: BackupServiceOptions): BackupServic
     } catch {
       return
     }
+    // 本次刚写入的快照永不参与淘汰：时钟回拨或同毫秒时，当前安全快照仍必须留在磁盘上，
+    // 否则接口返回的 snapshotId 会指向已被轮转删除的文件。
+    const protectedFile = `${protectedId}.json`
+    const candidates = names.filter((name) => name !== protectedFile)
     const excess = names.length - keep
     for (let index = 0; index < excess; index++) {
-      await unlink(join(dir, names[index]!)).catch(() => undefined)
+      const victim = candidates[index]
+      if (victim === undefined) break
+      await unlink(join(dir, victim)).catch(() => undefined)
     }
   }
 
@@ -374,7 +392,7 @@ export function createBackupService(options: BackupServiceOptions): BackupServic
       await unlink(temp).catch(() => undefined)
       throw new BackupError('backup_failed', '创建备份失败，本次操作已中止（数据未改动）')
     }
-    await pruneSnapshots()
+    await pruneSnapshots(id)
     return metaOf(id, doc, Buffer.byteLength(text, 'utf8'))
   }
 
@@ -495,7 +513,7 @@ export function createBackupService(options: BackupServiceOptions): BackupServic
 
   }
 
-  async function restoreLocked(doc: BackupDocument): Promise<RestoreReceipt> {
+  async function restoreLockedUnlocked(doc: BackupDocument): Promise<RestoreReceipt> {
     // 先给当前数据拍一份完整快照：既供失败回滚，也让用户可撤销「恢复错文件」
     const current = buildDocument('pre-restore', { kind: 'pre-restore', code: 'pre-restore' })
     const safetySnapshot = await writeDocument(current)
@@ -527,7 +545,7 @@ export function createBackupService(options: BackupServiceOptions): BackupServic
     keep,
     dir,
     exportDocument(): Promise<BackupDocument> {
-      return enqueue(async () => {
+      return runStoreExclusive(store, async () => {
         const doc = buildDocument('manual', { kind: 'manual', code: 'manual' })
         // 导出前按导入上限自检：导出的文件必须能原样导入回来（保证「导得出 = 导得回」）
         serializeDocument(doc)
@@ -536,10 +554,13 @@ export function createBackupService(options: BackupServiceOptions): BackupServic
     },
     listSnapshots,
     createManualSnapshot(): Promise<BackupSnapshotMeta> {
-      return enqueue(() => writeSnapshot({ kind: 'manual', code: 'manual' }))
+      return runStoreExclusive(store, () => writeSnapshot({ kind: 'manual', code: 'manual' }))
     },
     runDestructive<T>(reason: DestructiveReason, operation: () => Promise<T>): Promise<DestructiveOutcome<T>> {
-      return enqueue(async () => {
+      // 直接在 store 独占队列上取位置：快照构建、写入与随后的破坏性操作原子相对所有
+      // 普通写（打卡/新建/保存等）。备份动作与普通写共用同一条 FIFO，不再有第二条队列
+      // 造成「持有锁等另一队列」的死锁或后发写入插入快照与删除之间的窗口。
+      return runStoreExclusive(store, async () => {
         const source: BackupSource = { kind: 'auto', code: reason.code, ...(reason.detail !== undefined && reason.detail !== '' ? { detail: reason.detail } : {}) }
         const meta = await writeSnapshot(source)
         const result = await operation()
@@ -547,9 +568,9 @@ export function createBackupService(options: BackupServiceOptions): BackupServic
       })
     },
     restoreSnapshot(id: string): Promise<RestoreReceipt> {
-      return enqueue(async () => {
+      return runStoreExclusive(store, async () => {
         const doc = await readSnapshotDocument(id)
-        return restoreLocked(doc)
+        return restoreLockedUnlocked(doc)
       })
     },
     importDocument(raw: unknown): Promise<RestoreReceipt> {
@@ -559,7 +580,8 @@ export function createBackupService(options: BackupServiceOptions): BackupServic
       } catch (error) {
         return Promise.reject(error)
       }
-      return enqueue(() => restoreLocked(doc))
+      // 校验在锁外完成；取得锁后从安全快照开始独占整个替换/回滚过程。
+      return runStoreExclusive(store, () => restoreLockedUnlocked(doc))
     },
   }
 }

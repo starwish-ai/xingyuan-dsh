@@ -15,7 +15,14 @@ function memoryStore(): XingyuanStore {
       get: () => globalValue,
       set: async (v: unknown) => { globalValue = v as XingyuanGlobal },
     },
-    table: () => { throw new Error('micro tests do not touch tables') },
+    table: (name: string) => {
+      if (name === 'tasks') {
+        return {
+          get: (id: string) => (id === 't1' ? { taskId: 't1', name: '测试任务' } : undefined),
+        }
+      }
+      throw new Error(`unexpected table access in micro tests: ${name}`)
+    },
     close: async () => {},
   } as unknown as XingyuanStore['domain']
   return {
@@ -47,6 +54,12 @@ describe('startMicroAction', () => {
   it('步骤数越界拒绝', async () => {
     const store = memoryStore()
     await expect(startMicroAction(store, 't1', STEPS.slice(0, 2))).rejects.toThrow('3-7')
+  })
+
+  it('任务不存在（或已被删除）时拒绝写入悬挂状态', async () => {
+    const store = memoryStore()
+    await expect(startMicroAction(store, 'missing-task', STEPS)).rejects.toMatchObject({ code: 'not_found' })
+    expect(getMicroAction(store, 'missing-task')).toBeUndefined()
   })
 
   it('已有进行中拆解 → 恢复语义原样返回', async () => {

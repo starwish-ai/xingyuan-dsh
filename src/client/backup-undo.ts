@@ -5,7 +5,7 @@
 import { postAction } from './api.js'
 import { BACKUP_REQUEST_TIMEOUT_MS } from './backup-io.js'
 import { t } from './i18n.js'
-import { toast, toastError } from './ui.js'
+import { confirmDialog, toast, toastError } from './ui.js'
 
 let undoing = false
 
@@ -14,16 +14,23 @@ export function snapshotIdOf(payload: Record<string, unknown>): string | undefin
   return typeof payload.snapshotId === 'string' && payload.snapshotId !== '' ? payload.snapshotId : undefined
 }
 
-/** 恢复指定快照（删除前自动快照）并重载页面；失败仅提示错误，用户可从设置页快照列表重试。 */
+/**
+ * 恢复指定快照（删除前自动快照）并重载页面；失败仅提示错误，用户可从设置页快照列表重试。
+ * 恢复接口是整库回滚：删除之后若又打卡、新建或编辑了其他数据，也会一并回到删除前。
+ * 因此必须先明确告知并由用户确认，不能借轻提示的「撤销」无提示吞掉后续修改。
+ */
 export function undoDeletion(snapshotId: string): void {
   if (undoing) return
-  undoing = true
-  void postAction('backup-restore', { id: snapshotId }, BACKUP_REQUEST_TIMEOUT_MS).then(() => {
-    toast(t('settings.backup.restored'), 'ok')
-    window.setTimeout(() => window.location.reload(), 700)
-  }).catch((error: unknown) => {
-    undoing = false
-    toastError(error)
+  void confirmDialog({ message: t('confirm.undoDelete'), danger: true }).then((ok) => {
+    if (!ok || undoing) return
+    undoing = true
+    return postAction('backup-restore', { id: snapshotId }, BACKUP_REQUEST_TIMEOUT_MS).then(() => {
+      toast(t('settings.backup.restored'), 'ok')
+      window.setTimeout(() => window.location.reload(), 700)
+    }).catch((error: unknown) => {
+      undoing = false
+      toastError(error)
+    })
   })
 }
 

@@ -483,3 +483,95 @@ describe('校验入口（纯函数）', () => {
     expect(() => validateBackupDocument('text')).toThrowError(BackupError)
   })
 })
+
+describe('0.7.1 恢复安全回归：并发写、轮转保护与导入准入', () => {
+  it('清空记忆与并发保存同一把写锁：快照后写入不会被本次清空误删或漏进快照', async () => {
+    const { store, service } = await harness()
+    await seed(store)
+    // 调用顺序即线性化顺序：清空（含其快照）在前，随后保存的新记忆在清空完成后落库。
+    const clearing = clearMemories(store)
+    const adding = saveMemory(store, '清空后新增', '必须保留', 'event', 'high')
+    const [cleared] = await Promise.all([clearing, adding])
+    expect(cleared.count).toBe(1)
+    expect(cleared.snapshotId).toBeTruthy()
+    const current = await service.exportDocument()
+    expect(current.data.tables.memories.map((m) => m.key)).toEqual(['清空后新增'])
+    // 自动快照只含清空前的旧记忆，不含后来新增项；恢复它可以回到删除前，且不丢「恢复期间」的新增。
+    const beforeClear = await service.restoreSnapshot(cleared.snapshotId!)
+    expect(beforeClear.counts.memories).toBe(1)
+    const restored = await service.exportDocument()
+    expect(restored.data.tables.memories.map((m) => m.key)).toEqual(['爱好'])
+  })
+
+  it('恢复/导入持锁到回滚或全部替换完成：并发打卡不会插入中间状态或丢失', async () => {
+    const { store, service } = await harness()
+    const { taskId } = await seed(store)
+    const snapshot = await service.exportDocument()
+    // 恢复到同一份数据（pre-restore 安全快照 + 替换四表）与并发撤销打卡严格串行。
+    const importing = service.importDocument(clone(snapshot))
+    const cancelling = cancelCheckIn(store, taskId, TODAY, TODAY)
+    await importing
+    await cancelling
+    // 若打卡写被恢复覆盖或中途插入，最终导出必与「恢复后撤销」的线性化结果不一致。
+    const final = await service.exportDocument()
+    expect(final.data.tables.checkins).toHaveLength(0)
+    expect(final.data.tables.tasks.find((t) => t.taskId === taskId)?.status).toBe('in_progress')
+  })
+
+  it('删除排队期间发起的重开/新建微行动看到最新状态：已删任务不复活悬挂状态', async () => {
+    const { store, service } = await harness()
+    const { taskId } = await seed(store)
+    await completeMicroStep(store, taskId, 1, 'complete')
+    await completeMicroStep(store, taskId, 2, 'complete')
+    await completeMicroStep(store, taskId, 3, 'complete')
+    expect(store.domain.global.get().microActions?.[taskId]?.currentStepNumber).toBeNull()
+    const removing = removeTaskCompletely(store, taskId)
+    const starting = startMicroAction(store, taskId, [{ instruction: '一' }, { instruction: '二' }, { instruction: '三' }])
+    await removing
+    await expect(starting).rejects.toMatchObject({ code: 'not_found' })
+    expect(store.domain.global.get().microActions?.[taskId]).toBeUndefined()
+    expect((await service.listSnapshots()).snapshots).toHaveLength(1)
+  })
+
+  it('时钟回拨后轮转也不删除本次刚写的快照（keep=1）', async () => {
+    const root = await tempRoot()
+    const store = memoryStore()
+    let clock = Date.parse('2026-12-24T10:00:00.000Z')
+    const service = createBackupService({ store, dir: join(root, 'snapshots'), keep: 1, now: () => new Date(clock) })
+    const first = await service.createManualSnapshot()
+    clock -= 60 * 60 * 1000
+    const second = await service.createManualSnapshot()
+    expect(second.id < first.id).toBe(true)
+    const listed = await service.listSnapshots()
+    expect(listed.snapshots.map((meta) => meta.id)).toEqual([second.id])
+  })
+
+  it('导入拒绝超 10 年截止日与超长打卡跨度（防止恢复后物化爆炸）', async () => {
+    const { store, service } = await harness()
+    await seed(store)
+    const base = await service.exportDocument()
+    const before = canonicalState(store)
+
+    const far = clone(base)
+    far.data.tables.tasks[0]!.dueDate = '9999-12-31'
+    await expect(service.importDocument(far)).rejects.toMatchObject({ code: 'invalid_backup' })
+
+    const ancient = clone(base)
+    ancient.data.tables.tasks[0]!.claimDate = '1900-01-01'
+    await expect(service.importDocument(ancient)).rejects.toMatchObject({ code: 'invalid_backup' })
+
+    expect(canonicalState(store)).toEqual(before)
+  })
+
+  it('导出前执行与导入相同的记录数准入：超限数据不产出看似可恢复的文件', async () => {
+    const { store, service } = await harness()
+    const memories = store.domain.table('memories')
+    // 绕过 saveMemory 的业务入口直接堆满单表；导出必须按导入上限自检拒绝，而非写出导不回来的备份。
+    for (let i = 0; i < 100_001; i++) {
+      await memories.put(`m${i}`, { key: `m${i}`, value: 'v', category: 'other', importance: 'low', createdAt: i })
+    }
+    await expect(service.exportDocument()).rejects.toMatchObject({ code: 'invalid_backup' })
+    await expect(service.createManualSnapshot()).rejects.toMatchObject({ code: 'invalid_backup' })
+    expect((await service.listSnapshots()).snapshots).toHaveLength(0)
+  })
+})

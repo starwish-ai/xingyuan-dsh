@@ -16,6 +16,11 @@ import { softConfirmDanger } from '../hooks.js'
 import { BACKUP_REQUEST_TIMEOUT_MS, backupFileName, parseBackupFileText } from '../backup-io.js'
 
 type BusyKind = 'export' | 'create' | 'import' | 'restore'
+interface BusyState {
+  readonly kind: BusyKind
+  /** 仅 restore 使用：正在恢复的快照 id，只让目标行的按钮显示处理中。 */
+  readonly snapshotId?: string
+}
 
 const REASON_KEYS: Record<SnapshotReasonCode, XyKey> = {
   manual: 'settings.backup.reason.manual',
@@ -34,7 +39,7 @@ export function formatBackupTime(iso: string): string {
   const date = new Date(iso)
   if (Number.isNaN(date.getTime())) return iso
   return new Intl.DateTimeFormat(activeLocale() === 'en' ? 'en-US' : 'zh-CN', {
-    year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
+    year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit',
   }).format(date)
 }
 
@@ -52,8 +57,8 @@ export function BackupCard(): ReactElement {
   const [listError, setListError] = useState<string | undefined>(undefined)
   const [actionError, setActionError] = useState<string | undefined>(undefined)
   const [notice, setNotice] = useState<string | undefined>(undefined)
-  const [busy, setBusy] = useState<BusyKind | undefined>(undefined)
-  const busyRef = useRef<BusyKind | undefined>(undefined)
+  const [busy, setBusy] = useState<BusyState | undefined>(undefined)
+  const busyRef = useRef<BusyState | undefined>(undefined)
   const listSeqRef = useRef(0)
   const fileRef = useRef<HTMLInputElement | null>(null)
   const downloadRef = useRef<HTMLAnchorElement | null>(null)
@@ -63,7 +68,8 @@ export function BackupCard(): ReactElement {
     if (showLoading) setListLoading(true)
     setListError(undefined)
     try {
-      const payload = await postAction('backup-list', {})
+      // 列表会读取并校验每份快照，数据多时不可按普通动作的 15 秒等待上限处理。
+      const payload = await postAction('backup-list', {}, BACKUP_REQUEST_TIMEOUT_MS)
       if (seq !== listSeqRef.current) return
       setSnapshots(Array.isArray(payload.snapshots) ? payload.snapshots as unknown as BackupSnapshotMeta[] : [])
       setKeep(typeof payload.keep === 'number' ? payload.keep : undefined)
@@ -79,10 +85,11 @@ export function BackupCard(): ReactElement {
     return () => { listSeqRef.current += 1 }
   }, [loadList])
 
-  const begin = (kind: BusyKind): boolean => {
+  const begin = (kind: BusyKind, snapshotId?: string): boolean => {
     if (busyRef.current !== undefined) return false
-    busyRef.current = kind
-    setBusy(kind)
+    const next: BusyState = { kind, ...(snapshotId !== undefined ? { snapshotId } : {}) }
+    busyRef.current = next
+    setBusy(next)
     setActionError(undefined)
     setNotice(undefined)
     return true
@@ -136,7 +143,8 @@ export function BackupCard(): ReactElement {
     if (!begin('create')) return
     void (async () => {
       try {
-        await postAction('backup-create', {})
+        // 与导出/恢复同量级的整库序列化与原子写入，沿用同一个长超时，避免服务端已成功而客户端先报超时。
+        await postAction('backup-create', {}, BACKUP_REQUEST_TIMEOUT_MS)
         setNotice(t('settings.backup.created'))
         await loadList(false)
       } catch (e: unknown) {
@@ -152,7 +160,7 @@ export function BackupCard(): ReactElement {
       time: formatBackupTime(meta.createdAt),
       reason: reasonLabel(meta, t),
     })).then((ok) => {
-      if (!ok || !begin('restore')) return
+      if (!ok || !begin('restore', meta.id)) return
       void performRestore('backup-restore', { id: meta.id })
     })
   }
@@ -210,13 +218,13 @@ export function BackupCard(): ReactElement {
     createElement('div', { className: 'xy-save-row', style: { flexWrap: 'wrap' } },
       createElement('button', {
         type: 'button', className: 'xy-btn xy-btn-primary', disabled: anyBusy, onClick: exportBackup,
-      }, busy === 'export' ? t('settings.backup.working') : t('settings.backup.export')),
+      }, busy?.kind === 'export' ? t('settings.backup.working') : t('settings.backup.export')),
       createElement('button', {
         type: 'button', className: 'xy-btn', disabled: anyBusy, onClick: createSnapshot,
-      }, busy === 'create' ? t('settings.backup.working') : t('settings.backup.create')),
+      }, busy?.kind === 'create' ? t('settings.backup.working') : t('settings.backup.create')),
       createElement('button', {
         type: 'button', className: 'xy-btn', disabled: anyBusy, onClick: triggerImport, 'aria-label': t('settings.backup.importAria'),
-      }, busy === 'import' ? t('settings.backup.working') : t('settings.backup.import')),
+      }, busy?.kind === 'import' ? t('settings.backup.working') : t('settings.backup.import')),
       createElement('input', {
         ref: fileRef,
         type: 'file',
@@ -260,7 +268,7 @@ export function BackupCard(): ReactElement {
                   disabled: anyBusy,
                   'aria-label': t('settings.backup.restoreAria', { time }),
                   onClick: () => restoreSnapshot(meta),
-                }, busy === 'restore' ? t('settings.backup.working') : t('settings.backup.restore')))
+                }, busy?.kind === 'restore' && busy.snapshotId === meta.id ? t('settings.backup.working') : t('settings.backup.restore')))
             })),
     createElement('p', { className: 'xy-hint' }, t('settings.backup.fileHint')))
 }

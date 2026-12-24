@@ -1,4 +1,4 @@
-# 星愿 bundle 层：只插常驻行（存储后端 / HTTP 路由 / schedule / Agent 预设声明）。
+# 星愿 bundle 层：只插常驻行（存储后端 / HTTP 路由 / Agent 预设声明）。
 # 语义：`- insert:` 插入新行；裸行按 id 整行替换既有配置（不深合并）。
 # DB 文件固定在 ~/.dsh/xingyuan/：插件卸载 / 升级数据均存活，禁止放入包安装目录。
 - insert:
@@ -10,9 +10,6 @@
     # 主行 id 不能与 preset 声明行的行 id 或 config.id 同名，故加 xy- 前缀
     - id: xy-bundle
       name: '@starwish-ai/xingyuan-dsh'
-    # 宿主默认组装不含 schedule 行，需补插以满足加载顺序要求
-    - id: schedule
-      name: '@deepseek-ai/dsh-schedule'
     # Agent 预设「星愿」。dsh 0.1.7 起宿主不再扫描 $DSH_HOME/.agent-presets 目录——
     # preset 就是这一行声明，激活期由 @deepseek-ai/dsh-agent-preset 提交给注册表。
     # 行 id 按官方约定 preset-<config.id>；config.id 是会话落盘的预设身份，与

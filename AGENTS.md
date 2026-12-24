@@ -2,10 +2,27 @@
 
 > 本文档描述独立项目 `@starwish-ai/xingyuan-dsh` 的架构、核心机制与开发规范，面向后续在本仓库上迭代的开发者。
 > 接口基线：DeepSeek Harness（下称 dsh）**三条版本线并存** —— peer 一律写
-> `^0.1.7-rc.1 || ^0.2.0-rc.1 || ^0.3.0-rc.2`（15 个 dsh-* peer 同形）。dsh 处于技术预览期，API 可能变动；
+> `^0.1.7-rc.1 || ^0.2.0-rc.1 || ^0.3.0-rc.2`（14 个 dsh-* peer 同形）。dsh 处于技术预览期，API 可能变动；
 > 升级依赖版本前先核对官方 release notes 与 §12 参考文档。**加一条新版本线必须先逐包核对，
 > 再往 `test/host-baseline.test.ts` 的 `SUPPORTED_DSH_VERSIONS` 里加**——该表同时把没核对过的
 > 下一代（现为 `0.4.0-rc.1`）拦在门外，放开范围＝无声承诺。
+> （0.7.1 增量要点（**修复 DSH 0.3.0-rc.5 插件更新失败，2026-12-24**）：官方
+> `@deepseek-ai/dsh-web-app/cordis.patch.yml` 在 rc.5 已自带 `id: schedule` 行；本包旧补丁重复
+> `insert` 同名行，插件管理器把仍在运行的官方调度器记作本包贡献，移除旧版时抛
+> `bundle-in-use`（「其他配置仍在使用这个组合包的组件」）。0.7.1 删除本包补丁里的 schedule 行
+> 与已无用的 `dsh-schedule` peer/optional/dev 声明（共 14 个 dsh-* peer）；提醒继续用宿主原生
+> `schedule_*`，但调度行只归官方。`test/host-baseline.test.ts` 增回归断言。
+> 同日发版前打磨：新增 `src/write-lock.ts`（AsyncLocalStorage 可重入、per-store 独占 FIFO）——
+> 全部普通业务写、备份导出/手工快照/自动快照+破坏性操作/恢复导入/回滚、启动孤儿清扫共用
+> 同一把锁；备份服务不再另设第二队列（避免持锁等另一队列或新写插入快照与删除之间）。
+> 恢复前先校验再取锁；导入/导出/快照共用记录数+10 年地平线/锚点跨度准入（自动快照与导出
+> 不得产出导不回来的文件）；轮转排除本次刚写的快照（时钟回拨/同毫秒也不删安全快照）。
+> 微行动 `startMicroAction` 在锁内重查任务存在/当前状态，删除排队期间不会复活悬挂微行动。
+> 客户端：`backup-list/create` 同样用 5 分钟等待；恢复只标记目标行；撤销 toast 改二次确认
+> 并明示整库回滚会覆盖删除后其它修改；Toast 改共用固定层（成功/错误分 live region 但不重叠），
+> 动作提示 12 秒且悬停/聚焦暂停；设置页拆分画像与教练风格保存状态，画像保存中输入禁用；
+> 快照时间显示到秒。测试新增 7 个（快照并发/删除与保存竞态/微行动复活/时钟回拨/地平线/
+> 导出记录上限/微行动不存在任务），共 **27 文件 346 测试**。）
 > （0.7.0 增量要点（**数据可恢复 MVP，2026-12-23**）：破坏性操作前自动拍本地快照、
 > 设置页「数据与备份」支持导出/导入/恢复，快照写入失败拒绝删除；详见 §5.12。
 > 新增 `src/backup-format.ts`（host/client 共用格式）与 `src/backup.ts`（校验/队列/回滚/轮转）；
@@ -35,6 +52,7 @@
 > `MIN_EVERY_INTERVAL_SECONDS` 300→60、插件形态由 `name`+`apply` 函数改为 `ScheduleService` 类
 > （default 导出，Config 两项全可选）→ 本包补丁里那条裸 `schedule` 行照旧装载，它要的
 > `agents/sessions/tools/storageDomain/sessionController/sessionPersistence` 在 web profile 全部具备。
+> （0.7.1 起本包不再补插该行，改由 DSH 官方 web-app 提供。）
 > §10 决策 7 与 §11 首条的「周期提醒做不到 / 仅 session-local」据此当场作废，两节已按新事实改写。
 > ③ 但本包 peer 同时声明两条线而**提醒能力在两版宿主上不同**，所以提示词一侧不得断言能力边界：
 > `REMINDER_GUIDE` 改为「先看 schedule_create 本次实际接受的参数」（`test/prompts.test.ts` 锁死）。
@@ -128,8 +146,8 @@ agent 选择器出现「星愿」即安装成功。
 
 技术栈：TypeScript（Node ≥22.5）+ Cordis 插件框架 + React 18（client 半侧）
 + `node:sqlite` + zod；peer 依赖 `@deepseek-ai/dsh-*` 同时 admit 三条宿主线
-  `^0.1.7-rc.1 || ^0.2.0-rc.1 || ^0.3.0-rc.2`（host 侧 8 + client 半侧 5 + 补丁点名的 dsh-agent-preset /
-  dsh-schedule，共 15 个；rc.1 起的兼容闸门只看声明出来的 peer，多版本承诺由
+  `^0.1.7-rc.1 || ^0.2.0-rc.1 || ^0.3.0-rc.2`（host 侧 8 + client 半侧 5 + 补丁点名的 dsh-agent-preset，
+  共 14 个；rc.1 起的兼容闸门只看声明出来的 peer，多版本承诺由
   `test/host-baseline.test.ts` 逐条放行判定锁死，见 §11 与文档头增量要点）；
   `@deepseek-ai/cordis` 跟随宿主 4.x（独立版本线）；`@deepseek-ai/schemastery`
   为 `*`，跟随宿主。
@@ -171,7 +189,7 @@ agent 选择器出现「星愿」即安装成功。
 ```
 XingYuan-Dsh/
 ├── package.json            # exports 子路径导出 + dsh.bundle/client 声明 + peer 锁版本
-├── cordis.patch.yml        # bundle 层组合补丁：sqlite 后端行 + 主行 + schedule + preset 声明行（见 §4）
+├── cordis.patch.yml        # bundle 层组合补丁：sqlite 后端行 + 主行 + preset 声明行（见 §4）
 ├── src/
 │   ├── index.ts            # bundle 常驻入口：开领域 → provide('xingyuan') → 注册路由 → 日志自愈
 │   ├── tab-policy.ts       # 标签页显隐纯策略与常量 + 「当前会话」取法（host/client 共用，见 §5.11）
@@ -224,7 +242,7 @@ XingYuan-Dsh/
 
 | 层 | 组合方式 | 内容 | 卸载行为 |
 |---|---|---|---|
-| bundle 常驻层 | `cordis.patch.yml` 补丁宿主组装 | sqlite 后端行、主插件行、schedule 行、**preset 声明行**、storage-domain 领域路由 | `dsh plugin remove` 连依赖带层一起拔除 |
+| bundle 常驻层 | `cordis.patch.yml` 补丁宿主组装 | sqlite 后端行、主插件行、**preset 声明行**、storage-domain 领域路由 | `dsh plugin remove` 连依赖带层一起拔除 |
 | preset 层 | 选「星愿」agent 时才挂载 | 工具/提示词/HITL | 未选则整层不存在 |
 
 ### cordis.patch.yml（现状）
@@ -238,8 +256,6 @@ XingYuan-Dsh/
         path: !!js "dshHomePath('xingyuan', 'xingyuan.sqlite')"
     - id: xy-bundle                # 主插件行：开领域 + 提供 xingyuan 服务 + 注册路由
       name: '@starwish-ai/xingyuan-dsh'
-    - id: schedule                 # 宿主默认组装不含 schedule 行，需补插
-      name: '@deepseek-ai/dsh-schedule'
     - id: preset-xingyuan          # Agent 预设「星愿」声明行（见下节）
       name: '@deepseek-ai/dsh-agent-preset'
       config:
@@ -261,16 +277,17 @@ XingYuan-Dsh/
 两个硬约束（踩过的坑，勿改回去）：
 
 > **升级检查单**（patch DSL 无条件插入/整行替换，升级 dsh 前逐条核对官方
-> `dsh-base`/`web-app` patch 原文）：1) 本补丁以 `insert:` 插入 `id: schedule` 行，
-> 若上游默认组装新增同名行，装配器对重复 id **响亮抛错**（整个 profile 起不来）；
-> 同一条也适用于 `preset-xingyuan`（官方内置预设是 `preset-standard`/`-ptc`/`-minimal`/
-> `-cordis`，改名才会撞）；2) `storage-domain` 裸行整行替换——上游给该行 config 新增键会被本补丁静默丢弃，
+> `dsh-base`/`web-app` patch 原文）：1) **不得再补插官方 `dsh-web-app` 已拥有的行**。DSH 0.3.0-rc.5
+> 的 `@deepseek-ai/dsh-web-app/cordis.patch.yml` 已自带 `id: schedule` / `@deepseek-ai/dsh-schedule`；
+> 0.6.9/0.7.0 曾重复 `insert` 同名行，虽可被去重装载，但插件管理器按 id+name 把仍活跃的官方
+> `schedule` 记作本包贡献，更新/卸载旧版时一律抛 `bundle-in-use`。0.7.1 已移除本包的 schedule 行及
+> 无用的 `dsh-schedule` peer/dev 声明，由官方自理；若未来需要引用其他官方行，先核对归属再决定是否
+> 声明，避免把宿主自有插件算成本包资产；`preset-xingyuan` 同样不得撞官方内置预设
+> （`preset-standard`/`-ptc`/`-minimal`/`-cordis`）；2) `storage-domain` 裸行整行替换——上游给该行 config 新增键会被本补丁静默丢弃，
 > 且若其他 bundle 也路由 domain，后装者整值覆盖会使星愿数据落回 json 后端
-> （`~/.dsh/storages/`），备份口径随之变化；3) `schedule` 行的**目标插件形态**也要核——
-> 0.2.0-rc.1 把它从 `name`+`apply` 函数插件改成 `ScheduleService` 类（default 导出、
-> Config 两项全可选、自有 `schedule` 存储域），裸行照旧装载；它新注入 `ctx.schedule` 服务并
-> 要求 `sessionPersistence`/`sessionController` 等六项依赖，换宿主版本时先确认这些在目标
-> profile 里具备，否则本包插入的那行会无声挂不上。
+> （`~/.dsh/storages/`），备份口径随之变化。3) 星愿对提醒只是**消费方**：`REMINDER_GUIDE` / 工具
+> 描述引用宿主原生 `schedule_*`，是否提供由宿主与 preset 决定；提示词保持能力中立（见 §5.7），
+> 不要求本包声明或补插 `dsh-schedule`。`test/host-baseline.test.ts` 锁定补丁不含该行、依赖不虚标。
 
 1. **主行 id 不能与 preset 身份同名**。`xy-bundle` 若也叫 `xingyuan`，会话挂载预设时
    两条组装行互踩（死锁）。0.1.7 起预设身份的落点从目录名变成 `preset-xingyuan` 行的

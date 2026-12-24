@@ -161,6 +161,7 @@ export const ZH_DICT = {
   'confirm.futureAt': '「{name}」的打卡日 {date} 在今天之后，提前打卡表示承诺当天完成。确认？',
   'confirm.deleteTask': '确定删除任务「{name}」吗？其打卡记录与微行动拆解将一并删除；删除前会自动创建本地快照，之后可在 设置 → 星愿 → 数据与备份 恢复。',
   'confirm.deleteWish': '确定删除愿望「{name}」吗？它的任务、打卡记录与微行动拆解将一并删除；删除前会自动创建本地快照，之后可在 设置 → 星愿 → 数据与备份 恢复。',
+  'confirm.undoDelete': '确定撤销这次删除吗？\n会先自动备份当前数据，再把全部数据回滚到删除前；删除之后所做的其他修改也会被覆盖。完成后页面将重新加载。',
   'confirm.renameCategory': '把分类「{old}」下的全部愿望改名为「{new}」吗？（共 {count} 个）',  'confirm.deleteEmptyCategory': '删除空分类「{name}」的自定义颜色吗？',
 
   // --- 今日页 ---
@@ -662,6 +663,7 @@ const EN_DICT: Record<XyKey, string> = {
   'confirm.futureAt': 'The check-in day {date} for “{name}” is after today. Checking in early means committing to finish it that day. Continue?',
   'confirm.deleteTask': 'Delete task “{name}”? Its check-ins and micro-step plan will be removed too. A local snapshot is created first and can be restored from Settings → XingYuan → Data & backup.',
   'confirm.deleteWish': 'Delete wish “{name}”? Its tasks, check-ins and micro-step plans will be removed too. A local snapshot is created first and can be restored from Settings → XingYuan → Data & backup.',
+  'confirm.undoDelete': 'Undo this deletion?\nThe current data will be backed up first, then all data will be rolled back to before the deletion. Other changes made since then will also be overwritten. The page will reload afterwards.',
   'confirm.renameCategory': 'Rename category “{old}” to “{new}” everywhere? ({count} affected)',
   'confirm.deleteEmptyCategory': 'Remove the custom color of empty category “{name}”?',
 
